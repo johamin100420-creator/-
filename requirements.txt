@@ -1,1 +1,7 @@
-requirements.txt
+google-genai
+pydantic
+edge-tts
+requests
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2
