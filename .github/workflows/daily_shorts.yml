@@ -33,3 +33,10 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
         run: python main.py
+
+      - name: Save Shorts Video for Reels
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-shorts-video
+          path: final_shorts.mp4
+          retention-days: 7
