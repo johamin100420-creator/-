@@ -20,7 +20,7 @@ class ShortsPlan(BaseModel):
 
 
 def generate_script():
-    client = genai.Client()
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
     themes = [
         "소름 돋는 인간 심리학 또는 뇌과학 사실",
         "고양이·강아지 등 동물들의 기막힌 비밀과 습성",
@@ -56,8 +56,9 @@ def generate_script():
 
 
 def download_pixabay_videos(keywords):
-    api_key = os.environ["PIXABAY_API_KEY"]
+    api_key = os.environ["PIXABAY_API_KEY"].strip()
     search_list = keywords + ["abstract dark background"]
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     downloaded = []
 
     for kw in search_list:
@@ -65,7 +66,14 @@ def download_pixabay_videos(keywords):
             break
         url = "https://pixabay.com/api/videos/"
         params = {"key": api_key, "q": kw, "per_page": 10, "safesearch": "true"}
-        resp = requests.get(url, params=params, timeout=30).json()
+        r = requests.get(url, params=params, headers=headers, timeout=30)
+        if not r.ok:
+            raise RuntimeError(f"Pixabay 응답 오류 ({r.status_code}): {r.text[:300]}")
+        try:
+            resp = r.json()
+        except Exception:
+            raise RuntimeError(f"Pixabay JSON 아님 ({r.status_code}): {r.text[:300]}")
+
         hits = resp.get("hits", [])
         random.shuffle(hits)
 
@@ -78,10 +86,10 @@ def download_pixabay_videos(keywords):
                 continue
 
             filename = f"clip_{len(downloaded)}.mp4"
-            with requests.get(video_info["url"], stream=True, timeout=60) as r:
-                r.raise_for_status()
+            with requests.get(video_info["url"], headers=headers, stream=True, timeout=60) as vid:
+                vid.raise_for_status()
                 with open(filename, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=8192):
+                    for chunk in vid.iter_content(chunk_size=8192):
                         f.write(chunk)
             downloaded.append(filename)
 
@@ -148,10 +156,10 @@ def build_video(clips, audio_path="voice.mp3", srt_path="subs.srt", output_path=
 def upload_to_youtube(video_path, title, description):
     creds = Credentials(
         token=None,
-        refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"],
+        refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"].strip(),
         token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["YOUTUBE_CLIENT_ID"],
-        client_secret=os.environ["YOUTUBE_CLIENT_SECRET"],
+        client_id=os.environ["YOUTUBE_CLIENT_ID"].strip(),
+        client_secret=os.environ["YOUTUBE_CLIENT_SECRET"].strip(),
         scopes=["https://www.googleapis.com/auth/youtube.upload"],
     )
     youtube = build("youtube", "v3", credentials=creds)
