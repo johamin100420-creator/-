@@ -5,6 +5,7 @@ import os
 import random
 import struct
 import subprocess
+import time
 import wave
 import requests
 import edge_tts
@@ -70,45 +71,64 @@ def generate_script():
     return json.loads(res.output_text)
 
 
+def safe_get(url, params=None, headers=None, timeout=30, stream=False):
+    for attempt in range(2):
+        r = requests.get(url, params=params, headers=headers, timeout=timeout, stream=stream)
+        if r.status_code == 429:
+            print("잠시 429 제한 걸림 -> 5초 대기 후 재시도...")
+            time.sleep(5)
+            continue
+        return r
+    return r
+
+
 def download_file(url, filename, headers):
-    with requests.get(url, headers=headers, stream=True, timeout=60) as r:
+    time.sleep(1.2)
+    with safe_get(url, headers=headers, timeout=60, stream=True) as r:
         r.raise_for_status()
         with open(filename, "wb") as f:
             for chunk in r.iter_content(chunk_size=8192):
                 f.write(chunk)
 
 
-def fetch_media_for_scene(keyword, idx, used_urls):
+def fetch_media_for_scene(keyword, idx, used_urls, fallback_pool):
     api_key = os.environ["PIXABAY_API_KEY"].strip()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    search_terms = [keyword, keyword.split()[0] if " " in keyword else keyword, "dark night street", "mystery shadow"]
+    search_terms = [keyword, keyword.split()[0] if " " in keyword else keyword, "dark night street"]
 
     for q in search_terms:
-        v_resp = requests.get(
-            "https://pixabay.com/api/videos/",
-            params={"key": api_key, "q": q, "per_page": 10, "safesearch": "true"},
-            headers=headers,
-            timeout=30,
-        )
+        time.sleep(1.2)
         other_hits = []
-        if v_resp.ok:
-            vertical_hits = []
-            for h in v_resp.json().get("hits", []):
-                v_info = h.get("videos", {}).get("medium") or h.get("videos", {}).get("large")
-                if not v_info or not v_info.get("url") or v_info["url"] in used_urls:
-                    continue
-                if v_info.get("height", 0) >= v_info.get("width", 1):
-                    vertical_hits.append(v_info["url"])
-                else:
-                    other_hits.append(v_info["url"])
-            if vertical_hits:
-                url = random.choice(vertical_hits)
-                used_urls.add(url)
-                fname = f"media_{idx}.mp4"
-                download_file(url, fname, headers)
-                return "video", fname
 
-        i_resp = requests.get(
+        # 0, 3, 6번 장면은 영상 우선, 나머지는 API 절약 겸 세로 고화질 사진 우선
+        if idx % 3 == 0:
+            v_resp = safe_get(
+                "https://pixabay.com/api/videos/",
+                params={"key": api_key, "q": q, "per_page": 10, "safesearch": "true"},
+                headers=headers,
+                timeout=30,
+            )
+            if v_resp.ok:
+                vertical_hits = []
+                for h in v_resp.json().get("hits", []):
+                    v_info = h.get("videos", {}).get("medium") or h.get("videos", {}).get("large")
+                    if not v_info or not v_info.get("url") or v_info["url"] in used_urls:
+                        continue
+                    if v_info.get("height", 0) >= v_info.get("width", 1):
+                        vertical_hits.append(v_info["url"])
+                    else:
+                        other_hits.append(v_info["url"])
+                for url in random.sample(vertical_hits, len(vertical_hits)):
+                    try:
+                        fname = f"media_{idx}.mp4"
+                        download_file(url, fname, headers)
+                        used_urls.add(url)
+                        fallback_pool.append(("video", fname))
+                        return "video", fname
+                    except Exception as e:
+                        print(f"영상 다운 실패 건너뜀: {e}")
+
+        i_resp = safe_get(
             "https://pixabay.com/api/",
             params={
                 "key": api_key,
@@ -127,19 +147,29 @@ def fetch_media_for_scene(keyword, idx, used_urls):
                 for h in i_resp.json().get("hits", [])
                 if h.get("largeImageURL") and h["largeImageURL"] not in used_urls
             ]
-            if ihits:
-                url = random.choice(ihits)
-                used_urls.add(url)
-                fname = f"media_{idx}.jpg"
-                download_file(url, fname, headers)
-                return "image", fname
+            for url in random.sample(ihits, len(ihits)):
+                try:
+                    fname = f"media_{idx}.jpg"
+                    download_file(url, fname, headers)
+                    used_urls.add(url)
+                    fallback_pool.append(("image", fname))
+                    return "image", fname
+                except Exception as e:
+                    print(f"사진 다운 실패 건너뜀: {e}")
 
-        if other_hits:
-            url = random.choice(other_hits)
-            used_urls.add(url)
-            fname = f"media_{idx}.mp4"
-            download_file(url, fname, headers)
-            return "video", fname
+        for url in random.sample(other_hits, len(other_hits)):
+            try:
+                fname = f"media_{idx}.mp4"
+                download_file(url, fname, headers)
+                used_urls.add(url)
+                fallback_pool.append(("video", fname))
+                return "video", fname
+            except Exception as e:
+                print(f"보조 영상 실패 건너뜀: {e}")
+
+    if fallback_pool:
+        print(f"장면 {idx}: Pixabay 일시 제한으로 기존 이미지/영상 재활용")
+        return fallback_pool[idx % len(fallback_pool)]
 
     raise RuntimeError(f"장면 {idx}의 미디어 검색에 실패했습니다.")
 
@@ -228,11 +258,14 @@ def write_wav(path, samples, sr=44100):
         wf.writeframes(bytes(frames))
 
 
-def download_mixkit_audio(url, out_wav, max_sec=None, trim_silence=True):
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+def download_audio_to_wav(url, out_wav, max_sec=None, trim_silence=True):
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://mixkit.co/",
+    }
     r = requests.get(url, headers=headers, timeout=25)
     r.raise_for_status()
-    if len(r.content) < 1000:
+    if len(r.content) < 2000:
         raise RuntimeError("빈 오디오 파일")
     raw_mp3 = f"raw_{out_wav}.mp3"
     with open(raw_mp3, "wb") as f:
@@ -248,7 +281,6 @@ def download_mixkit_audio(url, out_wav, max_sec=None, trim_silence=True):
 
 
 def prepare_studio_audio():
-    # 1. 스튜디오 효과음 다운로드 (실패 시 선명한 백업 효과음 생성)
     sfx_sources = {
         "sfx_boom.wav": ("https://assets.mixkit.co/active_storage/sfx/2908/2908-preview.mp3", 2.0, True),
         "sfx_whoosh.wav": ("https://assets.mixkit.co/active_storage/sfx/1490/1490-preview.mp3", 0.8, True),
@@ -256,7 +288,7 @@ def prepare_studio_audio():
     }
     for fname, (url, max_s, trim_s) in sfx_sources.items():
         try:
-            download_mixkit_audio(url, fname, max_sec=max_s, trim_silence=trim_s)
+            download_audio_to_wav(url, fname, max_sec=max_s, trim_silence=trim_s)
             print(f"스튜디오 효과음 다운로드 완료: {fname}")
         except Exception as e:
             print(f"{fname} 다운로드 실패({e}), 백업 효과음 생성")
@@ -269,31 +301,36 @@ def prepare_studio_audio():
                 arr = [math.sin(2 * math.pi * 880 * (i / sr)) * math.exp(-(i / sr) * 8) * 0.7 for i in range(int(sr * 0.4))]
                 write_wav(fname, arr, sr)
 
-    # 2. 스튜디오 BGM 준비 (저장소에 bgm.mp3 있으면 최우선 사용)
     if os.path.exists("bgm.mp3"):
         subprocess.run(["ffmpeg", "-y", "-i", "bgm.mp3", "-ar", "44100", "-ac", "2", "bgm_ready.wav"], check=True)
         return "bgm_ready.wav"
 
     bgm_urls = [
-        "https://assets.mixkit.co/music/preview/mixkit-hazy-after-hours-132.mp3",
-        "https://assets.mixkit.co/music/preview/mixkit-driving-ambition-32.mp3",
+        "https://assets.mixkit.co/music/132/132.mp3",
+        "https://assets.mixkit.co/music/32/32.mp3",
+        "https://assets.mixkit.co/music/736/736.mp3",
+        "https://files.freemusicarchive.org/storage-freemusicarchive-org/tracks/0BJeQ5LxFZFAwUdexbeR3sVentOpAZSevoDgzTPc.mp3",
     ]
-    try:
-        download_mixkit_audio(random.choice(bgm_urls), "bgm_ready.wav", trim_silence=False)
-        print("스튜디오 BGM 다운로드 완료!")
-        return "bgm_ready.wav"
-    except Exception as e:
-        print(f"BGM 다운로드 실패({e}), 백업 비트 생성")
-        sr = 44100
-        arr = []
-        for i in range(int(sr * 4.0)):
-            t = i / sr
-            beat_pos = t % 0.5
-            tick = math.sin(2 * math.pi * 1200 * beat_pos) * math.exp(-beat_pos * 45) * 0.35
-            bass = math.sin(2 * math.pi * 110 * t) * math.exp(-beat_pos * 6) * 0.45
-            arr.append(tick + bass)
-        write_wav("bgm_ready.wav", arr, sr)
-        return "bgm_ready.wav"
+    random.shuffle(bgm_urls)
+    for b_url in bgm_urls:
+        try:
+            download_audio_to_wav(b_url, "bgm_ready.wav", trim_silence=False)
+            print(f"스튜디오 BGM 다운로드 완료: {b_url}")
+            return "bgm_ready.wav"
+        except Exception as e:
+            print(f"BGM 후보 실패({b_url}): {e}")
+
+    print("모든 온라인 BGM 실패 -> 백업 비트 생성")
+    sr = 44100
+    arr = []
+    for i in range(int(sr * 4.0)):
+        t = i / sr
+        beat_pos = t % 0.5
+        tick = math.sin(2 * math.pi * 1200 * beat_pos) * math.exp(-beat_pos * 45) * 0.35
+        bass = math.sin(2 * math.pi * 110 * t) * math.exp(-beat_pos * 6) * 0.45
+        arr.append(tick + bass)
+    write_wav("bgm_ready.wav", arr, sr)
+    return "bgm_ready.wav"
 
 
 def format_ass_time(sec):
@@ -405,7 +442,6 @@ def build_final_video(scene_videos, audio_files, scene_starts, bgm_path, ass_pat
         "-map", "[aout]", "-c:a", "libmp3lame", "-q:a", "2", "voice_full.mp3"
     ], check=True)
 
-    # 하단 촌스러운 네모 상자 제거! 상단 타이틀 영역만 깔끔하게 어둡게 + 노란 포인트 라인
     vf_final = (
         "drawbox=x=0:y=0:w=1080:h=320:color=black@0.68:t=fill,"
         "drawbox=x=140:y=320:w=800:h=5:color=0xFFE600@0.95:t=fill,"
@@ -497,6 +533,7 @@ if __name__ == "__main__":
     print("상단 배너:", plan["hook_line_1"], "/", plan["hook_line_2"])
 
     used_urls = set()
+    fallback_pool = []
     scene_videos = []
     audio_files = []
     scene_data = []
@@ -505,7 +542,7 @@ if __name__ == "__main__":
 
     for idx, sc in enumerate(plan["scenes"]):
         print(f"2-{idx+1}. 장면 제작 중: [{sc['keyword']}] {sc['narration']} (강조: {sc['highlight_word']})")
-        m_type, m_path = fetch_media_for_scene(sc["keyword"], idx, used_urls)
+        m_type, m_path = fetch_media_for_scene(sc["keyword"], idx, used_urls, fallback_pool)
         a_path, dur = asyncio.run(generate_scene_audio(sc["narration"], idx))
         v_path = render_scene_video(m_type, m_path, dur, idx)
 
