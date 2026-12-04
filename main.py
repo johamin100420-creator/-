@@ -3,7 +3,6 @@ import json
 import math
 import os
 import random
-import re
 import struct
 import subprocess
 import wave
@@ -18,10 +17,11 @@ from googleapiclient.http import MediaFileUpload
 
 class Scene(BaseModel):
     narration: str
+    highlight_word: str
     keyword: str
 
 
-class ShortsPlanV3(BaseModel):
+class ShortsPlanV4(BaseModel):
     title: str
     description: str
     hook_line_1: str
@@ -46,15 +46,15 @@ def generate_script():
     오늘의 주제 분야: "{chosen_theme}"
 
     반드시 아래 규칙을 지켜서 대본을 짜줘:
-    1. hook_line_1, hook_line_2: 화면 맨 위에 계속 고정될 2줄 제목. 각각 공백 포함 6~11자 이내로, 안 누르면 못 배길 정도로 자극적이고 궁금하게 써줘.
-       (예: hook_line_1="고양이가 갑자기", hook_line_2="허공을 쳐다보는 이유")
+    1. hook_line_1, hook_line_2: 영상 맨 위에 계속 고정될 2줄 제목. 각각 공백 포함 6~11자 이내로 호기심이 터지게 써줘.
     2. scenes: 총 7~8개의 짧은 장면으로 구성해줘.
-       - 1번 scene의 narration은 1.5초 안에 시선을 강탈하는 충격 질문/반전 팩트로 시작해. (예: "지금 당장 *이 행동* 멈추세요.")
-       - 각 narration은 말했을 때 2.5~3.8초 길이(한국어 공백 포함 16~28자)의 찰진 구어체 존댓말(~해요/~거든요/~입니다) 1문장으로 써줘.
-       - 각 narration 안에서 가장 핵심이 되는 단어 딱 1개만 *별표*로 감싸줘. (예: "뇌는 사실 *가짜 기억*을 만들어냅니다.")
-       - 별표(*) 외에 괄호 지문([효과음] 등)이나 이모지는 절대 넣지 마.
-       - 각 keyword는 narration 내용과 직관적으로 어울리는 구체적 영어 사물/상황 2단어(예: "black cat", "dark street", "human brain", "clock night")로 써줘.
-    3. title: 유튜브 업로드용 호기심 폭발 제목 (#Shorts 포함 45자 이내).
+       - 1번 scene은 1.5초 안에 시선을 잡는 충격 질문/반전 팩트로 시작해.
+       - narration: 성우가 읽었을 때 2.5~3.5초 분량(한국어 공백 포함 16~26자)의 찰진 구어체 존댓말 1문장. (이모지, 괄호 지문, 별표 금지)
+       - highlight_word: narration 안에 실제로 포함된 단어 중 가장 자극적인 핵심 단어 1개 (예: "사망 경고", "가짜 기억", "전기충격").
+       - keyword: Pixabay 실사 검색용 영어 2단어.
+         ⚠️ 절대 주의: "heart", "love", "mind", "warning" 같은 추상 단어는 하트 구름 같은 엉뚱한 사진이 나오니 금지!
+         대신 카메라로 직접 찍은 듯한 구체적인 실사 장면만 써줘! (예: "sleeping person dark", "terrified man face", "lightning storm night", "black cat eyes", "dark hospital corridor", "human brain xray")
+    3. title: 유튜브 업로드용 제목 (#Shorts 포함 45자 이내).
     4. description: 짧은 설명과 해시태그 (#쇼츠 #심리학 #미스터리 #정보 #Shorts).
     """
 
@@ -64,7 +64,7 @@ def generate_script():
         response_format={
             "type": "text",
             "mime_type": "application/json",
-            "schema": ShortsPlanV3.model_json_schema(),
+            "schema": ShortsPlanV4.model_json_schema(),
         },
     )
     return json.loads(res.output_text)
@@ -81,7 +81,7 @@ def download_file(url, filename, headers):
 def fetch_media_for_scene(keyword, idx, used_urls):
     api_key = os.environ["PIXABAY_API_KEY"].strip()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    search_terms = [keyword, keyword.split()[0] if " " in keyword else keyword, "dark mystery", "city night"]
+    search_terms = [keyword, keyword.split()[0] if " " in keyword else keyword, "dark night street", "mystery shadow"]
 
     for q in search_terms:
         v_resp = requests.get(
@@ -162,7 +162,7 @@ async def generate_scene_audio(narration, idx):
         comm = edge_tts.Communicate(
             clean_speech,
             voice="ko-KR-HyunsuMultilingualNeural",
-            rate="+20%",
+            rate="+22%",
             pitch="+8Hz",
         )
         await comm.save(audio_path)
@@ -170,7 +170,7 @@ async def generate_scene_audio(narration, idx):
         comm = edge_tts.Communicate(
             clean_speech,
             voice="ko-KR-InJoonNeural",
-            rate="+20%",
+            rate="+22%",
             pitch="+10Hz",
         )
         await comm.save(audio_path)
@@ -179,7 +179,7 @@ async def generate_scene_audio(narration, idx):
 
 def render_scene_video(media_type, media_path, dur, idx):
     out_path = f"scene_{idx}.mp4"
-    color_grade = "eq=contrast=1.08:saturation=1.12:brightness=-0.03,fade=t=in:st=0:d=0.10"
+    color_grade = "eq=contrast=1.10:saturation=1.12:brightness=-0.04,fade=t=in:st=0:d=0.09"
 
     if media_type == "video":
         vf = f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,{color_grade}"
@@ -194,15 +194,15 @@ def render_scene_video(media_type, media_path, dur, idx):
         frames = max(30, int(round(dur * 30)))
         motion_type = idx % 3
         if motion_type == 0:
-            zp = f"zoompan=z='min(zoom+0.0014,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+            zp = f"zoompan=z='1+0.24*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
         elif motion_type == 1:
-            zp = f"zoompan=z='if(lte(on,1),1.15,max(1.0,zoom-0.0014))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+            zp = f"zoompan=z='1.24-0.24*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
         else:
-            zp = f"zoompan=z='1.12':x='(iw-iw/zoom)*min(1,on/{frames})':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+            zp = f"zoompan=z='1.20':x='(iw-iw/zoom)*min(1,on/{frames})':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
 
         vf = (
-            "scale=1620:2880:force_original_aspect_ratio=increase,"
-            "crop=1620:2880,"
+            "scale=2160:3840:force_original_aspect_ratio=increase,"
+            "crop=2160:3840,"
             f"{zp},setsar=1,{color_grade}"
         )
         cmd = [
@@ -228,66 +228,72 @@ def write_wav(path, samples, sr=44100):
         wf.writeframes(bytes(frames))
 
 
-def build_studio_sfx():
-    sr = 44100
+def download_mixkit_audio(url, out_wav, max_sec=None, trim_silence=True):
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    r = requests.get(url, headers=headers, timeout=25)
+    r.raise_for_status()
+    if len(r.content) < 1000:
+        raise RuntimeError("빈 오디오 파일")
+    raw_mp3 = f"raw_{out_wav}.mp3"
+    with open(raw_mp3, "wb") as f:
+        f.write(r.content)
 
-    # 1. 오프닝 저음 임팩트 붐 (0.8초)
-    boom_samples = []
-    n_boom = int(sr * 0.8)
-    phase = 0.0
-    for i in range(n_boom):
-        t = i / sr
-        freq = 92.0 * math.exp(-t * 4.5) + 34.0
-        phase += 2.0 * math.pi * freq / sr
-        env = math.sin(min(1.0, t / 0.015) * math.pi / 2) * math.exp(-t * 4.2)
-        punch = random.uniform(-1, 1) * math.exp(-t * 35.0) * 0.35
-        boom_samples.append((math.sin(phase) * 0.85 + punch) * env)
-    write_wav("sfx_boom.wav", boom_samples, sr)
+    cmd = ["ffmpeg", "-y", "-i", raw_mp3]
+    if trim_silence:
+        cmd.extend(["-af", "silenceremove=start_periods=1:start_threshold=-38dB"])
+    if max_sec:
+        cmd.extend(["-t", str(max_sec)])
+    cmd.extend(["-ar", "44100", "-ac", "2", out_wav])
+    subprocess.run(cmd, check=True)
 
-    # 2. 장면 전환 우쉬 효과음 (0.30초)
-    whoosh_raw = []
-    n_w = int(sr * 0.30)
-    for i in range(n_w):
-        t = i / (n_w - 1)
-        env = math.sin(math.pi * t) ** 1.6
-        whoosh_raw.append(random.uniform(-1, 1) * env * 0.8)
-    write_wav("sfx_whoosh_raw.wav", whoosh_raw, sr)
-    subprocess.run([
-        "ffmpeg", "-y", "-i", "sfx_whoosh_raw.wav",
-        "-af", "highpass=f=280,lowpass=f=2200,acompressor=threshold=-12dB:ratio=3",
-        "sfx_whoosh.wav"
-    ], check=True)
 
-    # 3. 반전/핵심 포인트 팝 효과음 (0.14초)
-    pop_samples = []
-    n_pop = int(sr * 0.14)
-    p_phase = 0.0
-    for i in range(n_pop):
-        t = i / sr
-        freq = 950.0 - 380.0 * (t / 0.14)
-        p_phase += 2.0 * math.pi * freq / sr
-        env = math.sin(min(1.0, t / 0.008) * math.pi / 2) * math.exp(-t * 22.0)
-        pop_samples.append(math.sin(p_phase) * 0.65 * env)
-    write_wav("sfx_pop.wav", pop_samples, sr)
+def prepare_studio_audio():
+    # 1. 스튜디오 효과음 다운로드 (실패 시 선명한 백업 효과음 생성)
+    sfx_sources = {
+        "sfx_boom.wav": ("https://assets.mixkit.co/active_storage/sfx/2908/2908-preview.mp3", 2.0, True),
+        "sfx_whoosh.wav": ("https://assets.mixkit.co/active_storage/sfx/1490/1490-preview.mp3", 0.8, True),
+        "sfx_ding.wav": ("https://assets.mixkit.co/active_storage/sfx/586/586-preview.mp3", 1.2, True),
+    }
+    for fname, (url, max_s, trim_s) in sfx_sources.items():
+        try:
+            download_mixkit_audio(url, fname, max_sec=max_s, trim_silence=trim_s)
+            print(f"스튜디오 효과음 다운로드 완료: {fname}")
+        except Exception as e:
+            print(f"{fname} 다운로드 실패({e}), 백업 효과음 생성")
+            sr = 44100
+            if fname == "sfx_whoosh.wav":
+                arr = [random.uniform(-1, 1) * (math.sin(math.pi * i / int(sr * 0.35)) ** 1.4) for i in range(int(sr * 0.35))]
+                write_wav("tmp_w.wav", arr, sr)
+                subprocess.run(["ffmpeg", "-y", "-i", "tmp_w.wav", "-af", "highpass=f=400,lowpass=f=3200", "-ar", "44100", "-ac", "2", fname], check=True)
+            else:
+                arr = [math.sin(2 * math.pi * 880 * (i / sr)) * math.exp(-(i / sr) * 8) * 0.7 for i in range(int(sr * 0.4))]
+                write_wav(fname, arr, sr)
 
-    # 4. 미스터리/심리 쇼츠용 자동 BGM 루프 (8초, bgm.mp3 없을 때 자동 사용)
-    bgm_raw = []
-    dur_bgm = 8.0
-    n_bgm = int(sr * dur_bgm)
-    freqs = [110.0, 164.81, 220.0, 261.63]  # A minor atmospheric pad
-    for i in range(n_bgm):
-        t = i / sr
-        swell = 0.65 + 0.35 * math.sin(2.0 * math.pi * (t / 4.0))
-        pulse = 0.75 + 0.25 * math.sin(2.0 * math.pi * (t / 1.0))
-        val = sum(math.sin(2.0 * math.pi * f * t) for f in freqs) / len(freqs)
-        sub = math.sin(2.0 * math.pi * 55.0 * t) * 0.45 * pulse
-        bgm_raw.append((val * 0.55 * swell + sub) * 0.55)
-    write_wav("auto_bgm_raw.wav", bgm_raw, sr)
-    subprocess.run([
-        "ffmpeg", "-y", "-i", "auto_bgm_raw.wav",
-        "-af", "lowpass=f=480",
-        "auto_bgm.wav"
-    ], check=True)
+    # 2. 스튜디오 BGM 준비 (저장소에 bgm.mp3 있으면 최우선 사용)
+    if os.path.exists("bgm.mp3"):
+        subprocess.run(["ffmpeg", "-y", "-i", "bgm.mp3", "-ar", "44100", "-ac", "2", "bgm_ready.wav"], check=True)
+        return "bgm_ready.wav"
+
+    bgm_urls = [
+        "https://assets.mixkit.co/music/preview/mixkit-hazy-after-hours-132.mp3",
+        "https://assets.mixkit.co/music/preview/mixkit-driving-ambition-32.mp3",
+    ]
+    try:
+        download_mixkit_audio(random.choice(bgm_urls), "bgm_ready.wav", trim_silence=False)
+        print("스튜디오 BGM 다운로드 완료!")
+        return "bgm_ready.wav"
+    except Exception as e:
+        print(f"BGM 다운로드 실패({e}), 백업 비트 생성")
+        sr = 44100
+        arr = []
+        for i in range(int(sr * 4.0)):
+            t = i / sr
+            beat_pos = t % 0.5
+            tick = math.sin(2 * math.pi * 1200 * beat_pos) * math.exp(-beat_pos * 45) * 0.35
+            bass = math.sin(2 * math.pi * 110 * t) * math.exp(-beat_pos * 6) * 0.45
+            arr.append(tick + bass)
+        write_wav("bgm_ready.wav", arr, sr)
+        return "bgm_ready.wav"
 
 
 def format_ass_time(sec):
@@ -297,13 +303,11 @@ def format_ass_time(sec):
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
-def split_caption_chunks(text, max_chars=9):
+def split_caption_chunks(text, max_chars=8):
     words = text.split()
     chunks, cur = [], ""
     for w in words:
-        plain_cur = cur.replace("*", "")
-        plain_w = w.replace("*", "")
-        if cur and len(plain_cur) + 1 + len(plain_w) > max_chars:
+        if cur and len(cur) + 1 + len(w) > max_chars:
             chunks.append(cur)
             cur = w
         else:
@@ -313,15 +317,22 @@ def split_caption_chunks(text, max_chars=9):
     return chunks
 
 
-def format_highlight_ass(chunk_text):
+def apply_yellow_highlight(chunk_text, highlight_word):
     clean = chunk_text.replace("{", "").replace("}", "")
-    highlighted = re.sub(r"\*([^*]+)\*", r"{\\c&H00E6FF&}\1{\\c&HFFFFFF&}", clean)
-    return highlighted.replace("*", "")
+    hw = (highlight_word or "").replace("{", "").replace("}", "").strip()
+    if not hw:
+        return clean
+    if hw in clean:
+        return clean.replace(hw, f"{{\\c&H00E6FF&}}{hw}{{\\c&HFFFFFF&}}")
+    for part in hw.split():
+        if len(part) >= 2 and part in clean:
+            return clean.replace(part, f"{{\\c&H00E6FF&}}{part}{{\\c&HFFFFFF&}}")
+    return clean
 
 
-def create_ass_subtitles(hook1, hook2, scene_timings, total_dur, ass_path="subs.ass"):
-    clean1 = hook1.replace("{", "").replace("}", "").replace("*", "").strip()
-    clean2 = hook2.replace("{", "").replace("}", "").replace("*", "").strip()
+def create_ass_subtitles(hook1, hook2, scene_data, total_dur, ass_path="subs.ass"):
+    clean1 = hook1.replace("{", "").replace("}", "").strip()
+    clean2 = hook2.replace("{", "").replace("}", "").strip()
 
     header = """[Script Info]
 ScriptType: v4.00+
@@ -331,8 +342,8 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: TopTitle,Noto Sans CJK KR,76,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,8,3,8,60,60,92,1
-Style: MainSub,Noto Sans CJK KR,82,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,8,3,2,70,70,430,1
+Style: TopTitle,Noto Sans CJK KR,78,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,8,3,8,60,60,88,1
+Style: MainSub,Noto Sans CJK KR,94,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,60,60,460,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -342,29 +353,40 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     lines.append(f"Dialogue: 1,0:00:00.00,{format_ass_time(total_dur)},TopTitle,,0,0,0,,{top_text}\n")
 
     cur_t = 0.0
-    for raw_text, dur in scene_timings:
-        chunks = split_caption_chunks(raw_text, max_chars=9)
+    for text, hw, dur in scene_data:
+        chunks = split_caption_chunks(text, max_chars=8)
         speak_dur = max(0.3, dur - 0.08)
-        weights = [max(1, len(c.replace("*", "").replace(" ", ""))) for c in chunks]
+        weights = [max(1, len(c.replace(" ", ""))) for c in chunks]
         total_w = sum(weights)
 
         t_ptr = cur_t
-        for c, w in zip(chunks, weights):
+        any_highlighted = False
+        chunk_entries = []
+        for idx_c, (c, w) in enumerate(zip(chunks, weights)):
             c_dur = speak_dur * (w / total_w)
             t_end = t_ptr + c_dur
-            styled_c = format_highlight_ass(c)
-            pop_anim = "{\\fscx114\\fscy114\\t(0,75,\\fscx100\\fscy100)}"
-            lines.append(
-                f"Dialogue: 0,{format_ass_time(t_ptr)},{format_ass_time(t_end)},MainSub,,0,0,0,,{pop_anim}{styled_c}\n"
-            )
+            hl = apply_yellow_highlight(c, hw)
+            if "&H00E6FF&" in hl:
+                any_highlighted = True
+            chunk_entries.append((t_ptr, t_end, hl, c))
             t_ptr = t_end
+
+        if not any_highlighted and chunk_entries:
+            t_s, t_e, _, orig_c = chunk_entries[-1]
+            chunk_entries[-1] = (t_s, t_e, f"{{\\c&H00E6FF&}}{orig_c}{{\\c&HFFFFFF&}}", orig_c)
+
+        for t_s, t_e, styled_c, _ in chunk_entries:
+            pop_anim = "{\\fscx115\\fscy115\\t(0,75,\\fscx100\\fscy100)}"
+            lines.append(
+                f"Dialogue: 0,{format_ass_time(t_s)},{format_ass_time(t_e)},MainSub,,0,0,0,,{pop_anim}{styled_c}\n"
+            )
         cur_t += dur
 
     with open(ass_path, "w", encoding="utf-8") as f:
         f.writelines(lines)
 
 
-def build_final_video(scene_videos, audio_files, scene_starts, ass_path="subs.ass", output_path="final_shorts.mp4"):
+def build_final_video(scene_videos, audio_files, scene_starts, bgm_path, ass_path="subs.ass", output_path="final_shorts.mp4"):
     with open("v_concat.txt", "w", encoding="utf-8") as f:
         for sv in scene_videos:
             f.write(f"file '{sv}'\n")
@@ -383,13 +405,10 @@ def build_final_video(scene_videos, audio_files, scene_starts, ass_path="subs.as
         "-map", "[aout]", "-c:a", "libmp3lame", "-q:a", "2", "voice_full.mp3"
     ], check=True)
 
-    bgm_file = "bgm.mp3" if os.path.exists("bgm.mp3") else "auto_bgm.wav"
-    bgm_vol = "0.13" if bgm_file == "bgm.mp3" else "0.18"
-
+    # 하단 촌스러운 네모 상자 제거! 상단 타이틀 영역만 깔끔하게 어둡게 + 노란 포인트 라인
     vf_final = (
-        "drawbox=x=0:y=0:w=1080:h=324:color=black@0.62:t=fill,"
-        "drawbox=x=140:y=324:w=800:h=5:color=0xFFE600@0.95:t=fill,"
-        "drawbox=x=0:y=1330:w=1080:h=590:color=black@0.38:t=fill,"
+        "drawbox=x=0:y=0:w=1080:h=320:color=black@0.68:t=fill,"
+        "drawbox=x=140:y=320:w=800:h=5:color=0xFFE600@0.95:t=fill,"
         f"subtitles={ass_path}"
     )
 
@@ -397,31 +416,35 @@ def build_final_video(scene_videos, audio_files, scene_starts, ass_path="subs.as
         "ffmpeg", "-y",
         "-i", "video_merged.mp4",
         "-i", "voice_full.mp3",
-        "-stream_loop", "-1", "-i", bgm_file,
+        "-stream_loop", "-1", "-i", bgm_path,
         "-i", "sfx_boom.wav",
     ]
     filter_parts = [
         f"[0:v]{vf_final}[vout]",
-        "[1:a]volume=1.35[voice]",
-        f"[2:a]volume={bgm_vol}[bgm]",
-        "[3:a]volume=0.75[boom]",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.45[voice]",
+        "[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.22[bgm]",
+        "[3:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.85[boom]",
     ]
     mix_labels = ["[voice]", "[bgm]", "[boom]"]
     input_idx = 4
 
     for s_idx, start_sec in enumerate(scene_starts[1:], start=1):
         ms = int(round(start_sec * 1000))
-        if s_idx == len(scene_starts) - 1:
-            cmd.extend(["-i", "sfx_pop.wav"])
-            filter_parts.append(f"[{input_idx}:a]adelay={ms}|{ms},volume=0.65[sfx{s_idx}]")
+        if s_idx == len(scene_starts) - 1 or s_idx == 2:
+            cmd.extend(["-i", "sfx_ding.wav"])
+            filter_parts.append(
+                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.65[sfx{s_idx}]"
+            )
         else:
             cmd.extend(["-i", "sfx_whoosh.wav"])
-            filter_parts.append(f"[{input_idx}:a]adelay={ms}|{ms},volume=0.50[sfx{s_idx}]")
+            filter_parts.append(
+                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.85[sfx{s_idx}]"
+            )
         mix_labels.append(f"[sfx{s_idx}]")
         input_idx += 1
 
     filter_parts.append(
-        "".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0[aout]"
+        "".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
     )
 
     cmd.extend([
@@ -465,10 +488,10 @@ def upload_to_youtube(video_path, title, description):
 
 
 if __name__ == "__main__":
-    print("0. 스튜디오 효과음 및 자동 BGM 생성 중...")
-    build_studio_sfx()
+    print("0. 스튜디오 효과음 및 BGM 준비 중...")
+    bgm_path = prepare_studio_audio()
 
-    print("1. 제미나이 v3 대본 생성 중...")
+    print("1. 제미나이 v4 대본 생성 중...")
     plan = generate_script()
     print("제목:", plan["title"])
     print("상단 배너:", plan["hook_line_1"], "/", plan["hook_line_2"])
@@ -476,12 +499,12 @@ if __name__ == "__main__":
     used_urls = set()
     scene_videos = []
     audio_files = []
-    scene_timings = []
+    scene_data = []
     scene_starts = []
     cur_sec = 0.0
 
     for idx, sc in enumerate(plan["scenes"]):
-        print(f"2-{idx+1}. 장면 제작 중: [{sc['keyword']}] {sc['narration']}")
+        print(f"2-{idx+1}. 장면 제작 중: [{sc['keyword']}] {sc['narration']} (강조: {sc['highlight_word']})")
         m_type, m_path = fetch_media_for_scene(sc["keyword"], idx, used_urls)
         a_path, dur = asyncio.run(generate_scene_audio(sc["narration"], idx))
         v_path = render_scene_video(m_type, m_path, dur, idx)
@@ -490,13 +513,13 @@ if __name__ == "__main__":
         cur_sec += dur
         scene_videos.append(v_path)
         audio_files.append(a_path)
-        scene_timings.append((sc["narration"], dur))
+        scene_data.append((sc["narration"], sc["highlight_word"], dur))
 
-    print(f"3. 팝업 강조 자막 생성 중 (총 길이 {cur_sec:.1f}초)...")
-    create_ass_subtitles(plan["hook_line_1"], plan["hook_line_2"], scene_timings, cur_sec)
+    print(f"3. 대왕 팝업 노란 강조 자막 생성 중 (총 길이 {cur_sec:.1f}초)...")
+    create_ass_subtitles(plan["hook_line_1"], plan["hook_line_2"], scene_data, cur_sec)
 
-    print("4. 효과음 + BGM + 색보정 최종 v3 렌더링 중...")
-    build_final_video(scene_videos, audio_files, scene_starts)
+    print("4. 스튜디오 SFX + BGM + 최종 v4 렌더링 중...")
+    build_final_video(scene_videos, audio_files, scene_starts, bgm_path)
 
     print("5. 유튜브 업로드 중...")
     upload_to_youtube("final_shorts.mp4", plan["title"], plan["description"])
