@@ -31,8 +31,8 @@ class RankRow(BaseModel):
 
 
 class SceneV8(BaseModel):
-    scene_type: str  # "intro_white" | "ai_photo" | "info_card" | "ranking_table"
-    focus_row: int   # ranking_table일 때 몇 번째 줄(0~4)을 줌인할지
+    scene_type: str
+    focus_row: int
     narration: str
     image_prompt: str
 
@@ -73,13 +73,13 @@ def generate_script():
     - AI 이미지 검열 걸리는 잔인/선정적 단어 금지.
 
     [필수 데이터 구조]
-    1. hook_line_1, hook_line_2: 상단 2줄 거대 제목. 각각 공백 포함 5~9자 이내. (예: hook_line_1="뇌과학자가 뽑은", hook_line_2="의식의 비밀 순위")
+    1. hook_line_1, hook_line_2: 상단 2줄 거대 제목. 각각 공백 포함 5~9자 이내.
     2. intro_highlight_word: hook_line_1+2 중 인트로 흰 화면에서 파란 형광펜 칠할 첫 단어 1개.
-    3. info_header: 요약 카드 제목 (예: "의식 작동 원리, 이렇게 평가합니다")
+    3. info_header: 요약 카드 제목.
     4. info_items: 딱 4개의 짧은 요약 항목 (badge="1"~"4", title=8자 이내, desc=22자 이내).
-    5. table_header: 순위표 상단 제목 (예: "Brain & Reality Arena 🏆 종합 순위")
+    5. table_header: 순위표 상단 제목.
     6. table_rows: 딱 5개의 순위 줄 (rank="1"~"5", name=영어/한글 16자 이내 핵심 항목명, metric="+24.5%" 또는 "99점" 형태, note=짧은 설명 15자 이내).
-    7. visual_style: ai_photo 장면용 영어 화풍 1문장 (예: "modern realistic photography, clean dramatic lighting, 35mm lens, sharp focus").
+    7. visual_style: ai_photo 장면용 영어 화풍 1문장.
     8. scenes: 반드시 아래 7개 순서로 구성해줘!
        - scene 0: scene_type="intro_white", focus_row=0 (제목 던지며 2초 훅)
        - scene 1: scene_type="ai_photo", focus_row=0 (쉽게 말하면 ~라는 내용으로 비유 설명, 4~5초)
@@ -88,7 +88,6 @@ def generate_script():
        - scene 4: scene_type="ranking_table", focus_row=1 ("2위는 최근 주목받는 ~이고요" 2위 강조, 4초)
        - scene 5: scene_type="ranking_table", focus_row=4 ("그리고 맨 아래 5위가 진짜 소름인데요~" 반전 5위 강조, 5초)
        - scene 6: scene_type="ai_photo", focus_row=0 (핵심 한 줄 정리 + 마무리 여운, 4초)
-       ※ narration은 각 장면 길이에 맞춰 공백 포함 18~38자 자연스러운 구어체 1문장으로 작성!
     9. title: 유튜브 제목 (#Shorts 포함 45자 이내).
     10. description: 설명 + 해시태그 (#쇼츠 #정보 #뇌과학 #우주 #순위 #Shorts).
     """
@@ -428,7 +427,6 @@ def prepare_studio_audio():
             arr = [math.sin(2 * math.pi * 880 * (i / sr)) * math.exp(-(i / sr) * 10) * 0.6 for i in range(int(sr * 0.25))]
             write_wav(fname, arr, sr)
 
-    # 마우스 클릭 효과음 (순위표 이동 시 찰칵!)
     click_arr = []
     for i in range(int(sr * 0.08)):
         t = i / sr
@@ -693,4 +691,7 @@ if __name__ == "__main__":
     build_final_video(scene_videos, audio_files, scene_starts, scene_types, cur_sec, bgm_path)
 
     print("5. 유튜브 업로드 중...")
-    upload_to_youtube("final_shorts.mp4", plan["title"], plan["description"])
+    try:
+        upload_to_youtube("final_shorts.mp4", plan["title"], plan["description"])
+    except Exception as e:
+        print(f"⚠️ 유튜브 오늘 업로드 한도 초과/오류 (그래도 영상은 Artifacts에 정상 저장됩니다!): {e}")
