@@ -1,5 +1,6 @@
 google-genai
 pydantic
+pillow
 edge-tts
 requests
 google-api-python-client
