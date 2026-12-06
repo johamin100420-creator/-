@@ -1,5 +1,5 @@
-import base64, json, math, os, random, re, struct, subprocess, wave
-import requests
+import asyncio, base64, json, math, os, random, re, struct, subprocess, wave
+import requests, edge_tts
 from google import genai
 from pydantic import BaseModel
 from google.oauth2.credentials import Credentials
@@ -26,8 +26,8 @@ IDEAS = [
     "raccoon, penguin, or grumpy cat acting like a mafia boss or evil genius executing an absurd 3 AM heist for snacks",
     "What If scenario: gravity turns off for 5 seconds, or a billionaire spends $100M just to defeat ONE mosquito",
     "What If scenario: your dog or cat becomes the CEO of your house and starts charging YOU rent and taxes",
-    "dramatic escalation of a tiny everyday disaster (stepping on Lego, checking Monday emails, 1% phone battery) shown through expressive animals",
-    "animals secretly hitting the gym, driving sports cars, or DJing at a rave the moment the owner leaves for work",
+    "dramatic escalation of a tiny everyday disaster (stepping on Lego, Monday 9AM email, 1% battery) shown through expressive animals",
+    "animals secretly hitting the gym, driving sports cars, or DJing at a wild party the moment the owner leaves",
 ]
 
 
@@ -38,15 +38,22 @@ def generate_script():
     Concept: "{random.choice(IDEAS)}"
 
     Rules:
-    1. Build an absurd, laugh-out-loud 6-scene visual meme story (each cut ~2.2s, total ~13.5s).
-    2. consistent_style: Keep ONE funny expressive main animal/subject + hyper-realistic vivid lighting consistent across all 6 scenes (e.g., "hyper-realistic photography, expressive chubby shiba inu wearing a tiny business suit, bright cinematic lighting, shallow depth of field").
-    3. top_meme_hook: Punchy 4 to 7 word English meme header (NO emojis, e.g., "POV: Your dog becomes your landlord", "Spending $100M to kill ONE mosquito").
-    4. Each scene:
-       - caption: Ultra-short, punchy, global easy English (2 to 5 words max, NO emojis, e.g., "3:00 AM.", "Checks the crypto chart.", "Down 99 percent.", "Pack your bags.").
-       - image_prompt: Hilarious, hyper-expressive 15-22 word English visual prompt describing exact pose/face/chaos + "vertical 9:16 portrait, no text, no watermark".
-       - sfx_type: Pick "pop", "whoosh", "ding", or "boom" ("boom" on the biggest punchline cut!).
-    5. title: Viral English title with #memes #funny #shorts (under 55 chars).
-    6. description: Viral tags (#memes #funny #animals #cat #reels #shorts #fyp).
+    1. Build an absurd, hilarious 6-scene story (~12 to 15 seconds total).
+    2. consistent_style: ONE hyper-expressive animal/subject + vivid realistic photography style consistent across all 6 scenes.
+    3. top_meme_hook: Short punchy 4 to 7 word English header (NO emojis, e.g., "POV: Your cat becomes your landlord").
+    4. STRICT CAMERA ANGLE VARIETY (do NOT repeat standing front poses!):
+       - Scene 0: extreme close-up macro shot of face/eyes looking furious or shocked
+       - Scene 1: wide low-angle dynamic action shot across the room
+       - Scene 2: over-the-shoulder or dramatic side profile angle
+       - Scene 3: high-angle bird's-eye view looking down at total chaos
+       - Scene 4: dramatic tilted dutch-angle close-up lunging toward camera
+       - Scene 5: extreme close-up reaction of defeated or smug face in ruined room
+    5. Each scene:
+       - caption: Ultra-short, punchy 2 to 5 words (NO emojis, easy global English, e.g., "3:00 AM.", "Hires frog mafia.", "Misses completely.").
+       - image_prompt: 15-22 words matching that scene's required camera angle + hilarious chaos + "vertical 9:16, no text, no watermark".
+       - sfx_type: Use "boom" on scenes 4 and 5 (biggest chaos/punchline!), and "pop", "whoosh", or "ding" on scenes 0-3.
+    6. title: Viral English title with #memes #funny #shorts (under 55 chars).
+    7. description: Viral hashtags (#memes #funny #animals #cat #reels #shorts #fyp).
     """
     res = client.interactions.create(
         model="gemini-3.8-flash",
@@ -56,13 +63,24 @@ def generate_script():
     return json.loads(res.output_text)
 
 
-def download_font():
-    if not os.path.exists("BlackHanSans-Regular.ttf"):
-        r = requests.get("https://github.com/google/fonts/raw/main/ofl/blackhansans/BlackHanSans-Regular.ttf", timeout=25)
-        r.raise_for_status()
-        with open("BlackHanSans-Regular.ttf", "wb") as f:
-            f.write(r.content)
-    return subprocess.check_output(["fc-query", "--format=%{family[0]}", "BlackHanSans-Regular.ttf"], text=True).strip()
+def download_meme_font():
+    for fname, url in [
+        ("Anton-Regular.ttf", "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf"),
+        ("BlackHanSans-Regular.ttf", "https://github.com/google/fonts/raw/main/ofl/blackhansans/BlackHanSans-Regular.ttf"),
+    ]:
+        try:
+            if not os.path.exists(fname):
+                r = requests.get(url, timeout=25)
+                r.raise_for_status()
+                with open(fname, "wb") as f:
+                    f.write(r.content)
+            fam = subprocess.check_output(["fc-query", "--format=%{family[0]}", fname], text=True).strip()
+            if fam:
+                print(f"밈 폰트 장착 완료: {fname} -> {fam}")
+                return fam
+        except Exception as e:
+            print(f"폰트 시도 건너뜀({fname}): {e}")
+    return "DejaVu Sans"
 
 
 def generate_meme_image(prompt, idx):
@@ -111,19 +129,44 @@ def generate_meme_image(prompt, idx):
     raise RuntimeError("밈 이미지 생성 실패")
 
 
-def render_meme_cut(img_path, dur, idx, is_twist=False):
+def get_duration(path):
+    return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], text=True).strip())
+
+
+async def generate_deadpan_voice(caption, idx, is_twist=False, is_last=False):
+    raw_mp3, clean_wav = f"v_{idx}_raw.mp3", f"v_{idx}.wav"
+    speech = re.sub(r"[^\x20-\x7E]", "", caption).strip()
+    try:
+        await edge_tts.Communicate(speech, voice="en-US-BrianNeural", rate="+22%", pitch="-5Hz").save(raw_mp3)
+    except Exception:
+        await edge_tts.Communicate(speech, voice="en-US-GuyNeural", rate="+22%", pitch="-5Hz").save(raw_mp3)
+
+    af = "silenceremove=start_periods=1:start_silence=0.01:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_silence=0.03:start_threshold=-42dB,areverse,aresample=44100"
+    extra_pad = 0.45 if is_last else (0.28 if is_twist else 0.14)
+    af += f",apad=pad_dur={extra_pad}"
+    subprocess.run(["ffmpeg", "-y", "-i", raw_mp3, "-af", af, "-ac", "2", clean_wav], check=True)
+    dur = max(1.35, get_duration(clean_wav))
+    return clean_wav, dur
+
+
+def render_meme_cut(img_path, dur, idx, is_shake=False):
     out = f"scene_{idx}.mp4"
-    frames = int(round(dur * 30))
+    frames = max(24, int(round(dur * 30)))
     m = idx % 3
     if m == 0:
-        zp = f"zoompan=z='1+0.24*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+        zp = f"zoompan=z='1+0.26*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1160x2060:fps=30"
     elif m == 1:
-        zp = f"zoompan=z='1.24-0.22*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+        zp = f"zoompan=z='1.26-0.24*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1160x2060:fps=30"
     else:
-        zp = f"zoompan=z='1.20':x='(iw-iw/zoom)*min(1,on/{frames})':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
-    flash = ",fade=t=in:st=0:d=0.05:color=white" if is_twist else ""
-    vf = f"scale=2160:3840:force_original_aspect_ratio=increase:flags=lanczos,crop=2160:3840,{zp},setsar=1,eq=contrast=1.08:saturation=1.22:brightness=0.02,unsharp=5:5:0.6:5:5:0.0{flash}"
-    subprocess.run(["ffmpeg", "-y", "-i", img_path, "-vf", vf, "-t", f"{dur:.2f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out], check=True)
+        zp = f"zoompan=z='1.22':x='(iw-iw/zoom)*min(1,on/{frames})':y='ih/2-(ih/zoom/2)':d={frames}:s=1160x2060:fps=30"
+
+    if is_shake:
+        crop_f = "crop=1080:1920:40+26*sin(n*1.9)*exp(-n/12):70+26*cos(n*2.3)*exp(-n/12),fade=t=in:st=0:d=0.05:color=white"
+    else:
+        crop_f = "crop=1080:1920:40:70"
+
+    vf = f"scale=2320:4120:force_original_aspect_ratio=increase:flags=lanczos,crop=2320:4120,{zp},setsar=1,{crop_f},eq=contrast=1.10:saturation=1.24:brightness=0.02,unsharp=5:5:0.65:5:5:0.0"
+    subprocess.run(["ffmpeg", "-y", "-i", img_path, "-vf", vf, "-t", f"{dur:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out], check=True)
     return out
 
 
@@ -163,7 +206,7 @@ def prepare_meme_audio():
 
 
 def clean_ascii(txt):
-    return re.sub(r"[^\x20-\x7E가-힣ㄱ-ㅎㅏ-ㅣ]", "", txt).replace("{", "").replace("}", "").strip()
+    return re.sub(r"[^\x20-\x7E]", "", txt).replace("{", "").replace("}", "").strip()
 
 
 def cs_to_ass(cs):
@@ -179,8 +222,8 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: TopMeme,{font_name},64,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,8,3,8,50,50,150,1
-Style: CapMeme,{font_name},74,&H0000E6FF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,10,4,2,55,55,400,1
+Style: TopMeme,{font_name},72,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,0,0,0,0,100,100,1,0,1,8,3,8,50,50,140,1
+Style: CapMeme,{font_name},84,&H0000E6FF,&H000000FF,&H00000000,&H90000000,0,0,0,0,100,100,1,0,1,10,4,2,55,55,400,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -195,24 +238,31 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         f.writelines(lines)
 
 
-def build_meme_video(scene_videos, sfx_events, bgm_path, total_dur, ass_path="subs.ass", out="final_shorts.mp4"):
+def build_meme_video(scene_videos, voice_files, sfx_events, bgm_path, total_dur, ass_path="subs.ass", out="final_shorts.mp4"):
     with open("v_concat.txt", "w", encoding="utf-8") as f:
         f.writelines(f"file '{sv}'\n" for sv in scene_videos)
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "v_concat.txt", "-c", "copy", "merged.mp4"], check=True)
 
-    cmd = ["ffmpeg", "-y", "-i", "merged.mp4", "-stream_loop", "-1", "-i", bgm_path]
-    fparts = [f"[0:v]drawbox=x=0:y=0:w=1080:h=290:color=black@0.55:t=fill,subtitles=filename={ass_path}:fontsdir=.[vout]", "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.58[bgm]"]
-    labels, idx_in = ["[bgm]"], 2
+    v_in = [x for vf in voice_files for x in ("-i", vf)]
+    subprocess.run(["ffmpeg", "-y", *v_in, "-filter_complex", "".join(f"[{i}:a]" for i in range(len(voice_files))) + f"concat=n={len(voice_files)}:v=0:a=1[aout]", "-map", "[aout]", "-ar", "44100", "-ac", "2", "voice_full.wav"], check=True)
+
+    cmd = ["ffmpeg", "-y", "-i", "merged.mp4", "-i", "voice_full.wav", "-stream_loop", "-1", "-i", bgm_path]
+    fparts = [
+        f"[0:v]drawbox=x=0:y=0:w=1080:h=290:color=black@0.58:t=fill,subtitles=filename={ass_path}:fontsdir=.[vout]",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.65[voice]",
+        "[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.22[bgm]",
+    ]
+    labels, idx_in = ["[voice]", "[bgm]"], 3
     for i, (t_sec, s_type) in enumerate(sfx_events):
         ms = int(round(t_sec * 1000))
         sf = f"sfx_{s_type}.wav" if os.path.exists(f"sfx_{s_type}.wav") else "sfx_pop.wav"
         cmd.extend(["-i", sf])
-        fparts.append(f"[{idx_in}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.85[s{i}]")
+        fparts.append(f"[{idx_in}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.78[s{i}]")
         labels.append(f"[s{i}]")
         idx_in += 1
 
     fparts.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,afade=t=out:st={max(0.5, total_dur - 0.4):.2f}:d=0.4[aout]")
-    cmd.extend(["-filter_complex", ";".join(fparts), "-map", "[vout]", "-map", "[aout]", "-t", f"{total_dur:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-pix_fmt", "yuv420p", out])
+    cmd.extend(["-filter_complex", ";".join(fparts), "-map", "[vout]", "-map", "[aout]", "-t", f"{total_dur:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-pix_fmt", "yuv420p", out])
     subprocess.run(cmd, check=True)
 
 
@@ -224,22 +274,26 @@ def upload_yt(video_path, title, description):
 
 
 if __name__ == "__main__":
-    font_name = download_font()
+    font_name = download_meme_font()
     bgm_path = prepare_meme_audio()
     plan = generate_script()
     print("제목:", plan["title"], "| 캐릭터/화풍:", plan["consistent_style"])
 
-    svids, timings, sfx_events, cur = [], [], [], 0.0
+    svids, vfiles, timings, sfx_events, cur = [], [], [], [], 0.0
+    total_sc = len(plan["scenes"])
     for idx, sc in enumerate(plan["scenes"]):
-        dur = 2.5 if idx == len(plan["scenes"]) - 1 else 2.2
+        is_tw = (sc["sfx_type"] == "boom")
+        is_last = (idx == total_sc - 1)
+        vp, dur = asyncio.run(generate_deadpan_voice(sc["caption"], idx, is_twist=is_tw, is_last=is_last))
         img = generate_meme_image(f"{plan['consistent_style']}, {sc['image_prompt']}", idx)
-        svids.append(render_meme_cut(img, dur, idx, is_twist=(sc["sfx_type"] == "boom")))
+        svids.append(render_meme_cut(img, dur, idx, is_shake=is_tw))
+        vfiles.append(vp)
         sfx_events.append((cur, sc["sfx_type"]))
         timings.append((sc["caption"], dur))
         cur += dur
 
     create_meme_ass(plan["top_meme_hook"], timings, font_name, cur)
-    build_meme_video(svids, sfx_events, bgm_path, cur)
+    build_meme_video(svids, vfiles, sfx_events, bgm_path, cur)
     try:
         upload_yt("final_shorts.mp4", plan["title"], plan["description"])
     except Exception as e:
