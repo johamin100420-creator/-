@@ -133,7 +133,7 @@ def fetch_moving_clips(keywords, needed_count):
                         candidate_urls.append(v["url"])
 
     clips = []
-    for idx, url in enumerate(candidate_urls):
+    for url in candidate_urls:
         if len(clips) >= needed_count:
             break
         try:
@@ -149,7 +149,6 @@ def fetch_moving_clips(keywords, needed_count):
         except Exception as e:
             print(f"클립 다운로드 건너뜀: {e}")
 
-    # 혹시 모자라면 Cloudflare AI 또는 기존 클립 재사용
     while len(clips) < needed_count:
         if clips:
             clips.append(clips[len(clips) % len(clips)])
@@ -200,19 +199,30 @@ async def generate_fast_voice(narration, idx, is_last=False):
 def render_center_video(media_type, media_path, dur, idx):
     out_path = f"scene_{idx}.mp4"
     if media_type == "video":
+        vid_dur = get_duration(media_path)
         vf = (
             "scale=1080:960:force_original_aspect_ratio=increase,"
             "crop=1080:960,setsar=1,fps=30,"
             "eq=contrast=1.06:saturation=1.10,"
             "pad=1080:1920:0:420:black"
         )
-        cmd = [
-            "ffmpeg", "-y", "-stream_loop", "-1", "-i", media_path,
-            "-t", f"{dur:.3f}",
-            "-vf", vf,
-            "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            out_path,
-        ]
+        if vid_dur > dur + 2.0:
+            start_at = round((idx * 2.5) % max(0.5, vid_dur - dur - 0.5), 2)
+            cmd = [
+                "ffmpeg", "-y", "-ss", f"{start_at:.2f}", "-i", media_path,
+                "-t", f"{dur:.3f}",
+                "-vf", vf,
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                out_path,
+            ]
+        else:
+            cmd = [
+                "ffmpeg", "-y", "-stream_loop", "-1", "-i", media_path,
+                "-t", f"{dur:.3f}",
+                "-vf", vf,
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                out_path,
+            ]
     else:
         frames = max(24, int(round(dur * 30)))
         vf = (
@@ -389,164 +399,4 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if s_cs >= e_cs:
                 e_cs = s_cs + 12
 
-            hl = apply_yellow_highlight(c, hw)
-            if "&H00E6FF&" in hl:
-                any_highlighted = True
-            entries.append((s_cs, e_cs, hl, c))
-            prev_end_cs = e_cs
-            t_ptr += c_dur
-
-        if not any_highlighted and entries:
-            s_cs, e_cs, _, orig_c = entries[-1]
-            entries[-1] = (s_cs, e_cs, f"{{\\c&H00E6FF&}}{orig_c}{{\\c&HFFFFFF&}}", orig_c)
-
-        for s_cs, e_cs, styled_c, _ in entries:
-            lines.append(
-                f"Dialogue: 0,{cs_to_ass(s_cs)},{cs_to_ass(e_cs)},MainSub,,0,0,0,,{styled_c}\n"
-            )
-        cur_sec += dur
-
-    with open(ass_path, "w", encoding="utf-8") as f:
-        f.writelines(lines)
-
-
-def build_final_video(scene_videos, audio_files, scene_starts, total_dur, bgm_path, ass_path="subs.ass", output_path="final_shorts.mp4"):
-    with open("v_concat.txt", "w", encoding="utf-8") as f:
-        for sv in scene_videos:
-            f.write(f"file '{sv}'\n")
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "v_concat.txt",
-        "-c", "copy", "video_merged.mp4"
-    ], check=True)
-
-    a_inputs = []
-    for af in audio_files:
-        a_inputs.extend(["-i", af])
-    n = len(audio_files)
-    concat_filter = "".join([f"[{i}:a]" for i in range(n)]) + f"concat=n={n}:v=0:a=1[aout]"
-    subprocess.run([
-        "ffmpeg", "-y", *a_inputs, "-filter_complex", concat_filter,
-        "-map", "[aout]", "-ar", "44100", "-ac", "2", "voice_full.wav"
-    ], check=True)
-
-    total_dur = max(1.0, total_dur)
-    cmd = [
-        "ffmpeg", "-y",
-        "-i", "video_merged.mp4",
-        "-i", "voice_full.wav",
-        "-stream_loop", "-1", "-i", bgm_path,
-        "-i", "sfx_pop.wav",
-    ]
-    filter_parts = [
-        f"[0:v]subtitles=filename={ass_path}:fontsdir=.[vout]",
-        "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.60[voice]",
-        "[2:a]aresample=44100,aformat=channel_layouts=stereo,highpass=f=45,volume=0.18[bgm]",
-        "[3:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.60[open_sfx]",
-    ]
-    mix_labels = ["[voice]", "[bgm]", "[open_sfx]"]
-    input_idx = 4
-
-    for s_idx, start_sec in enumerate(scene_starts[1:], start=1):
-        ms = int(round(start_sec * 1000))
-        if s_idx % 3 == 0:
-            cmd.extend(["-i", "sfx_pop.wav"])
-            filter_parts.append(
-                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.45[sfx{s_idx}]"
-            )
-            mix_labels.append(f"[sfx{s_idx}]")
-            input_idx += 1
-        elif s_idx % 2 == 1:
-            cmd.extend(["-i", "sfx_whoosh.wav"])
-            filter_parts.append(
-                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.45[sfx{s_idx}]"
-            )
-            mix_labels.append(f"[sfx{s_idx}]")
-            input_idx += 1
-
-    fade_start = max(0.5, total_dur - 0.45)
-    filter_parts.append(
-        "".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,afade=t=out:st={fade_start:.2f}:d=0.45[aout]"
-    )
-
-    cmd.extend([
-        "-filter_complex", ";".join(filter_parts),
-        "-map", "[vout]", "-map", "[aout]",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-c:a", "aac", "-b:a", "192k", "-pix_fmt", "yuv420p",
-        output_path,
-    ])
-    subprocess.run(cmd, check=True)
-
-
-def upload_to_youtube(video_path, title, description):
-    creds = Credentials(
-        token=None,
-        refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"].strip(),
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["YOUTUBE_CLIENT_ID"].strip(),
-        client_secret=os.environ["YOUTUBE_CLIENT_SECRET"].strip(),
-        scopes=["https://www.googleapis.com/auth/youtube.upload"],
-    )
-    youtube = build("youtube", "v3", credentials=creds)
-
-    body = {
-        "snippet": {
-            "title": title[:95],
-            "description": description,
-            "tags": ["Shorts", "쇼츠", "화제", "꿀잼", "정보"],
-            "categoryId": "22",
-        },
-        "status": {
-            "privacyStatus": "private",
-            "selfDeclaredMadeForKids": False,
-        },
-    }
-
-    media = MediaFileUpload(video_path, chunksize=-1, resumable=True)
-    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
-    response = request.execute()
-    print("유튜브 업로드 완료! Video ID:", response["id"])
-
-
-if __name__ == "__main__":
-    print("0. 폰트 및 스튜디오 오디오 세팅 중...")
-    font_map = download_fonts()
-    bgm_path = prepare_studio_audio()
-
-    print("1. 제미나이 v9 (한국남자 구별법 스타일) 대본 생성 중...")
-    plan = generate_script()
-    print("제목:", plan["title"])
-    print("검색 키워드:", plan["video_keywords"])
-
-    clips = fetch_moving_clips(plan["video_keywords"], len(plan["scenes"]))
-
-    scene_videos = []
-    audio_files = []
-    scene_data = []
-    scene_starts = []
-    cur_sec = 0.0
-    total_scenes = len(plan["scenes"])
-
-    for idx, sc in enumerate(plan["scenes"]):
-        m_type, m_path = clips[idx]
-        print(f"2-{idx+1}. 컷 제작 ({m_type}): {sc['narration']}")
-        a_path, dur = asyncio.run(generate_fast_voice(sc["narration"], idx, is_last=(idx == total_scenes - 1)))
-        v_path = render_center_video(m_type, m_path, dur, idx)
-
-        scene_starts.append(cur_sec)
-        cur_sec += dur
-        scene_videos.append(v_path)
-        audio_files.append(a_path)
-        scene_data.append((sc["narration"], sc["highlight_word"], dur))
-
-    print(f"3. 상단 거대 제목 + 노란 강조 자막 생성 중 (총 {cur_sec:.1f}초)...")
-    create_ass_subtitles(plan["hook_line_1"], plan["hook_line_2"], scene_data, cur_sec, font_map)
-
-    print("4. v9 최종 렌더링 중...")
-    build_final_video(scene_videos, audio_files, scene_starts, cur_sec, bgm_path)
-
-    print("5. 유튜브 업로드 중...")
-    try:
-        upload_to_youtube("final_shorts.mp4", plan["title"], plan["description"])
-    except Exception as e:
-        print(f"⚠️ 유튜브 오늘 업로드 한도 초과/오류 (그래도 영상은 Artifacts에 저장됩니다!): {e}")
+            hl = apply_yellow_highligh
