@@ -55,9 +55,8 @@ def generate_script():
 
     [필수 구조]
     1. hook_line_1, hook_line_2: 위쪽 검정 배경에 들어갈 거대한 2줄 제목. 각각 공백 포함 6~11자 이내.
-       (예: hook_line_1="외국인들이 놀란", hook_line_2="고양이 집사 구별법")
     2. video_keywords: Pixabay에서 실제 움직이는 동영상 클립을 검색할 영어 키워드 4개.
-       (반드시 고화질 움직이는 영상이 많이 나올 법한 구체적 단어 1~2단어로: 예 ["funny cat", "cute kitten", "cat sleeping", "cat playing"] 또는 ["brain light", "person phone", "galaxy space", "city night"])
+       (고화질 움직이는 영상이 많이 나올 법한 구체적 영어 단어 1~2단어: 예 ["funny cat", "cute kitten", "cat sleeping", "cat playing"] 또는 ["brain light", "person phone", "galaxy space", "city night"])
     3. scenes: 총 9~10개의 짧은 컷(전체 28~34초 분량).
        - 각 narration: 말했을 때 2.5~3.5초 분량(한국어 공백 포함 16~26자)의 찰진 구어체 1문장. (이모지/괄호/별표 금지)
        - 각 highlight_word: narration 안에 똑같이 포함된 핵심 단어 1개 (노란색으로 칠할 단어).
@@ -399,4 +398,117 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if s_cs >= e_cs:
                 e_cs = s_cs + 12
 
-            hl = apply_yellow_highligh
+            hl = apply_yellow_highlight(c, hw)
+            if "&H00E6FF&" in hl:
+                any_highlighted = True
+            entries.append((s_cs, e_cs, hl, c))
+            prev_end_cs = e_cs
+            t_ptr += c_dur
+
+        if not any_highlighted and entries:
+            s_cs, e_cs, _, orig_c = entries[-1]
+            entries[-1] = (s_cs, e_cs, f"{{\\c&H00E6FF&}}{orig_c}{{\\c&HFFFFFF&}}", orig_c)
+
+        for s_cs, e_cs, styled_c, _ in entries:
+            lines.append(
+                f"Dialogue: 0,{cs_to_ass(s_cs)},{cs_to_ass(e_cs)},MainSub,,0,0,0,,{styled_c}\n"
+            )
+        cur_sec += dur
+
+    with open(ass_path, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+
+
+def build_final_video(scene_videos, audio_files, scene_starts, total_dur, bgm_path, ass_path="subs.ass", output_path="final_shorts.mp4"):
+    with open("v_concat.txt", "w", encoding="utf-8") as f:
+        for sv in scene_videos:
+            f.write(f"file '{sv}'\n")
+    subprocess.run([
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "v_concat.txt",
+        "-c", "copy", "video_merged.mp4"
+    ], check=True)
+
+    a_inputs = []
+    for af in audio_files:
+        a_inputs.extend(["-i", af])
+    n = len(audio_files)
+    concat_filter = "".join([f"[{i}:a]" for i in range(n)]) + f"concat=n={n}:v=0:a=1[aout]"
+    subprocess.run([
+        "ffmpeg", "-y", *a_inputs, "-filter_complex", concat_filter,
+        "-map", "[aout]", "-ar", "44100", "-ac", "2", "voice_full.wav"
+    ], check=True)
+
+    total_dur = max(1.0, total_dur)
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", "video_merged.mp4",
+        "-i", "voice_full.wav",
+        "-stream_loop", "-1", "-i", bgm_path,
+        "-i", "sfx_pop.wav",
+    ]
+    filter_parts = [
+        f"[0:v]subtitles=filename={ass_path}:fontsdir=.[vout]",
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.60[voice]",
+        "[2:a]aresample=44100,aformat=channel_layouts=stereo,highpass=f=45,volume=0.18[bgm]",
+        "[3:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.60[open_sfx]",
+    ]
+    mix_labels = ["[voice]", "[bgm]", "[open_sfx]"]
+    input_idx = 4
+
+    for s_idx, start_sec in enumerate(scene_starts[1:], start=1):
+        ms = int(round(start_sec * 1000))
+        if s_idx % 3 == 0:
+            cmd.extend(["-i", "sfx_pop.wav"])
+            filter_parts.append(
+                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.45[sfx{s_idx}]"
+            )
+            mix_labels.append(f"[sfx{s_idx}]")
+            input_idx += 1
+        elif s_idx % 2 == 1:
+            cmd.extend(["-i", "sfx_whoosh.wav"])
+            filter_parts.append(
+                f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.45[sfx{s_idx}]"
+            )
+            mix_labels.append(f"[sfx{s_idx}]")
+            input_idx += 1
+
+    fade_start = max(0.5, total_dur - 0.45)
+    filter_parts.append(
+        "".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,afade=t=out:st={fade_start:.2f}:d=0.45[aout]"
+    )
+
+    cmd.extend([
+        "-filter_complex", ";".join(filter_parts),
+        "-map", "[vout]", "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:a", "aac", "-b:a", "192k", "-pix_fmt", "yuv420p",
+        output_path,
+    ])
+    subprocess.run(cmd, check=True)
+
+
+def upload_to_youtube(video_path, title, description):
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"].strip(),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["YOUTUBE_CLIENT_ID"].strip(),
+        client_secret=os.environ["YOUTUBE_CLIENT_SECRET"].strip(),
+        scopes=["https://www.googleapis.com/auth/youtube.upload"],
+    )
+    youtube = build("youtube", "v3", credentials=creds)
+
+    body = {
+        "snippet": {
+            "title": title[:95],
+            "description": description,
+            "tags": ["Shorts", "쇼츠", "화제", "꿀잼", "정보"],
+            "categoryId": "22",
+        },
+        "status": {
+            "privacyStatus": "private",
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+
+    media = MediaFileUpload(video_path, chunksize=-1, res
