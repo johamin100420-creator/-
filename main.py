@@ -1,4 +1,4 @@
-import asyncio, base64, json, math, os, random, re, struct, subprocess, wave
+import asyncio, json, math, os, random, struct, subprocess, time, wave
 import requests, edge_tts
 from google import genai
 from pydantic import BaseModel
@@ -7,210 +7,337 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 
-class MemeScene(BaseModel):
-    caption: str
-    image_prompt: str
-    sfx_type: str  # "pop" | "boom" | "whoosh" | "ding"
+class Segment(BaseModel):
+    narration: str
+    highlight_word: str
+    visual_mood: str
 
 
-class UnhingedMemePlan(BaseModel):
+class MinimalArchivePlan(BaseModel):
     title: str
     description: str
-    top_meme_hook: str
-    consistent_style: str
-    scenes: list[MemeScene]
+    top_title_1: str
+    top_title_2: str
+    segments: list[Segment]
 
 
-UNHINGED_IDEAS = [
-    "cat gets ONE less treat than yesterday, so it becomes a Wall Street billionaire overnight, buys the owner's company, and fires the owner",
-    "shiba inu gets yelled at for sleeping on the couch, builds a tech empire in 48 hours, and charges the owner $9,000 monthly rent",
-    "capybara is late 1 minute to work, gets fired by its boss, and immediately buys the entire corporation and turns the office into a hot spring",
-    "grumpy cat hears ONE mosquito at 3 AM, hires frog special forces, builds a space laser, and blows up the moon just to miss the mosquito",
-    "raccoon gets caught stealing one fry, hires a team of penguin lawyers in suits, wins $500M in court, and buys a private jet",
-    "tiny duck gets rejected from a fancy restaurant, trains like an action hero, buys the whole restaurant chain, and bans humans",
-    "cat becomes president of Earth for 24 hours, makes 3 PM naps mandatory law, and launches the vacuum cleaner into a black hole",
-    "What If gravity flips upside down for 10 seconds while a serious cat in a suit is trying to drink morning espresso",
+ARCHIVE_TOPICS = [
+    "큰 행운이나 재물이 들어오기 직전, 삶에서 먼저 나타나는 미묘한 징조 4가지",
+    "사람들이 본능적으로 함부로 대하지 못하는, 아우라가 강한 사람의 특징 3가지",
+    "뇌과학과 양자역학이 말하는, 생각과 감정이 현실을 바꾸는 3가지 원리",
+    "인생의 방향이 완전히 바뀌기 직전, 반드시 찾아오는 고요한 신호 3가지",
+    "인공지능과 미래 시대에 결국 대체되지 않고 살아남을 인간 의식의 3가지 힘",
+    "말수는 적지만 이상하게 사람들이 따르고 운이 붙는 사람들의 3가지 심리 습관",
+    "잠들기 직전 5분, 무의식이 당신의 내일을 재설계하는 3가지 방법",
 ]
+
+SAFE_VISUAL_MOODS = {
+    "night_walk": ["silhouette walking night", "lonely street night", "dark city rain"],
+    "cosmos": ["milky way stars", "nebula galaxy space", "earth from space dark"],
+    "ocean_mist": ["dark ocean waves", "misty forest fog", "storm clouds dark"],
+    "light_hope": ["sunlight rays forest", "golden light shadow", "sunrise horizon dark"],
+    "time_mind": ["hourglass sand", "clock dark", "candle flame dark"],
+    "luxury_calm": ["night city skyline", "rain on window", "sculpture museum dark"],
+}
 
 
 def generate_script():
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
+    topic = random.choice(ARCHIVE_TOPICS)
+    mood_keys = ", ".join(SAFE_VISUAL_MOODS.keys())
+
     prompt = f"""
-    You are a viral global Instagram Reels & YouTube Shorts dark-comedy meme creator.
-    Premise: "{random.choice(UNHINGED_IDEAS)}"
+    너는 '인간 심리, 뇌과학, 우주, 영적 성장과 운의 원리'를 깊이 있고 차분하게 전하는 대한민국 최고 퀄리티 쇼츠 내레이터야.
+    오늘의 주제: "{topic}"
 
-    [BANNED CLICHES]
-    - NO boring robot vacuum fights, NO knocking over cups, NO generic cute poses!
-    - Escalate the joke to ABSURD cinematic extremes (billionaires, SWAT teams, courtrooms, stock market, space lasers)!
+    [톤앤매너 — 매우 중요]
+    - 절대 과장하거나 호들갑 떨지 말고, 조용하고 묵직한 다큐멘터리처럼 설득력 있는 존댓말(~습니다 / ~입니다 / ~하죠)로 써줘.
+    - 시청자가 "3번째, 4번째는 뭐지?" 하고 끝까지 듣게 만드는 명확한 번호 구조를 유지해줘.
 
-    [STRICT RULES]
-    1. Write a fast, absurd 6-scene story (~12 to 15 seconds total).
-    2. consistent_style: ONE hyper-expressive animal character wearing a hilarious outfit + vivid hyper-realistic movie lighting kept identical across all 6 scenes.
-    3. top_meme_hook: Short 4 to 7 word English header (NO emojis, e.g., "POV: You gave him ONE less treat", "When your dog buys your company").
-    4. MANDATORY CAMERA ANGLE VARIETY (every cut MUST look totally different):
-       - Scene 0: extreme close-up macro shot of furious or shocked eyes/face
-       - Scene 1: wide low-angle epic action shot looking up
-       - Scene 2: dramatic over-the-shoulder or side-profile shot
-       - Scene 3: high-angle bird's-eye view looking down at wild chaos
-       - Scene 4: dramatic tilted dutch-angle close-up mid-explosion or lunge
-       - Scene 5: extreme close-up smug boss reaction or ruined aftermath face
-    5. Each scene:
-       - caption: Ultra-short punchy English (2 to 5 words max, NO emojis, e.g., "One treat short.", "Buys the company.", "Fires his owner.", "Zero mercy.").
-       - image_prompt: Vivid 16-24 word English visual prompt matching that exact camera angle + props + "vertical 9:16 portrait, no text, no watermark".
-       - sfx_type: Use "boom" on scenes 4 and 5 (biggest absurdity!), and "pop", "whoosh", or "ding" on scenes 0-3.
-    6. title: Catchy English title with #memes #funny #shorts (under 55 chars).
-    7. description: Global tags (#memes #funny #animals #cat #comedy #reels #shorts #fyp).
+    [필수 구조: 반드시 6개 또는 7개 segment]
+    - segment 0 (도입 훅): 주제를 한 문장으로 던지며 시선을 잡기 (예: "큰 운이 들어오기 직전에는, 반드시 4가지 징조가 먼저 찾아옵니다.")
+    - segment 1 ~ N-2 (핵심 번호 내용): "첫 번째, ...", "두 번째, ...", "세 번째, ..." (4가지면 네 번째까지) 각각 1~2문장으로 핵심을 찌르되, 공백 포함 28~42자 내외로 담백하게 작성.
+    - 마지막 segment (여운 & 저장 유도): 조용하지만 깊이 남는 한 줄 마무리 (예: "이 흐름을 놓치지 않으려면, 지금 이 영상을 저장해 두고 천천히 되새겨 보세요.")
+
+    [추가 필드]
+    - top_title_1, top_title_2: 화면 상단에 얌전하고 세련되게 뜰 2줄 제목. (각 공백 포함 7~13자 이내, 자극적 어그로보다 품격 있고 궁금한 문장)
+    - highlight_word: 각 segment의 narration 안에 실제로 들어있는 핵심 단어 1개 (예: "첫 번째", "4가지 징조", "주파수").
+    - visual_mood: 반드시 [{mood_keys}] 중 가장 어울리는 영어 키 1개만 선택.
+    - title: 유튜브 제목 (#Shorts 포함 45자 이내).
+    - description: 차분한 요약 + 해시태그 (#쇼츠 #심리학 #뇌과학 #우주 #영적성장 #Shorts).
     """
+
     res = client.interactions.create(
         model="gemini-3.8-flash",
         input=prompt,
-        response_format={"type": "text", "mime_type": "application/json", "schema": UnhingedMemePlan.model_json_schema()},
+        response_format={
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": MinimalArchivePlan.model_json_schema(),
+        },
     )
     return json.loads(res.output_text)
 
 
-def download_meme_font():
+def load_clean_font():
     for fname, url in [
-        ("Anton-Regular.ttf", "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf"),
-        ("BlackHanSans-Regular.ttf", "https://github.com/google/fonts/raw/main/ofl/blackhansans/BlackHanSans-Regular.ttf"),
+        ("Pretendard-Bold.ttf", "https://github.com/orioncactus/pretendard/raw/main/packages/pretendard/dist/public/static/Pretendard-Bold.ttf"),
+        ("NanumGothicBold.ttf", "https://github.com/google/fonts/raw/main/ofl/nanumgothic/NanumGothic-Bold.ttf"),
     ]:
         try:
             if not os.path.exists(fname):
                 r = requests.get(url, timeout=25)
-                r.raise_for_status()
-                with open(fname, "wb") as f:
-                    f.write(r.content)
-            fam = subprocess.check_output(["fc-query", "--format=%{family[0]}", fname], text=True).strip()
-            if fam:
-                return fam
-        except Exception:
-            pass
-    return "DejaVu Sans"
+                if r.ok and len(r.content) > 100000:
+                    with open(fname, "wb") as f:
+                        f.write(r.content)
+            if os.path.exists(fname):
+                fam = subprocess.check_output(["fc-query", "--format=%{family[0]}", fname], text=True).strip()
+                if fam:
+                    print(f"고급 폰트 적용: {fname} -> {fam}")
+                    return fam
+        except Exception as e:
+            print(f"폰트 로드 건너뜀({fname}): {e}")
+    return "Noto Sans CJK KR"
 
 
-def generate_meme_image(prompt, idx):
-    acc, tok = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip(), os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    out = f"meme_{idx}.png"
-    if acc and tok:
-        headers = {"Authorization": f"Bearer {tok}"}
-        try:
-            r = requests.post(
-                f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b",
+def safe_get(url, params=None, headers=None, timeout=30, stream=False):
+    for _ in range(2):
+        r = requests.get(url, params=params, headers=headers, timeout=timeout, stream=stream)
+        if r.status_code == 429:
+            time.sleep(4)
+            continue
+        return r
+    return r
+
+
+def fetch_mood_videos(segments):
+    api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("PIXABAY_API_KEY가 필요합니다.")
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    cache = {}
+    used_urls = set()
+    chosen_files = []
+
+    def search_pool(mood_key):
+        if mood_key in cache and cache[mood_key]:
+            return cache[mood_key]
+        queries = SAFE_VISUAL_MOODS.get(mood_key, SAFE_VISUAL_MOODS["night_walk"])
+        pool = []
+        for q in queries:
+            time.sleep(0.8)
+            r = safe_get(
+                "https://pixabay.com/api/videos/",
+                params={"key": api_key, "q": q, "video_type": "film", "per_page": 20, "safesearch": "true"},
                 headers=headers,
-                files={"prompt": (None, prompt), "width": (None, "576"), "height": (None, "1024")},
-                timeout=90,
             )
             if r.ok:
-                data = r.content if "image/" in r.headers.get("content-type", "") else base64.b64decode(r.json()["result"]["image"])
-                with open(out, "wb") as f:
-                    f.write(data)
-                return out
-        except Exception as e:
-            print("FLUX.2 fallback:", e)
+                hits = r.json().get("hits", [])
+                vert, land = [], []
+                for h in hits:
+                    v = h.get("videos", {}).get("large") or h.get("videos", {}).get("medium")
+                    if not v or not v.get("url") or v["url"] in used_urls:
+                        continue
+                    if v.get("height", 0) >= v.get("width", 1):
+                        vert.append(v["url"])
+                    else:
+                        land.append(v["url"])
+                random.shuffle(vert)
+                random.shuffle(land)
+                pool.extend(vert + land)
+            if len(pool) >= 6:
+                break
+        cache[mood_key] = pool
+        return pool
 
-        try:
-            r2 = requests.post(
-                f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/@cf/black-forest-labs/flux-1-schnell",
-                headers=headers,
-                json={"prompt": prompt, "steps": 6},
-                timeout=90,
-            )
-            if r2.ok:
-                data = r2.content if "image/" in r2.headers.get("content-type", "") else base64.b64decode(r2.json()["result"]["image"])
-                with open(out, "wb") as f:
-                    f.write(data)
-                return out
-        except Exception as e:
-            print("FLUX.1 fallback:", e)
+    for idx, seg in enumerate(segments):
+        mkey = seg["visual_mood"] if seg["visual_mood"] in SAFE_VISUAL_MOODS else "night_walk"
+        pool = search_pool(mkey)
+        if not pool:
+            pool = search_pool("night_walk")
 
-    pk = os.environ.get("PIXABAY_API_KEY", "").strip()
-    if pk:
-        r3 = requests.get("https://pixabay.com/api/", params={"key": pk, "q": "funny animal", "image_type": "photo", "orientation": "vertical", "per_page": 15}, timeout=30)
-        if r3.ok and r3.json().get("hits"):
-            with open(out, "wb") as f:
-                f.write(requests.get(random.choice(r3.json()["hits"])["largeImageURL"], timeout=30).content)
-            return out
-    raise RuntimeError("이미지 생성 실패")
+        downloaded = None
+        while pool:
+            url = pool.pop(0)
+            if url in used_urls:
+                continue
+            try:
+                time.sleep(0.7)
+                fname = f"raw_clip_{idx}.mp4"
+                with safe_get(url, headers=headers, timeout=60, stream=True) as vr:
+                    vr.raise_for_status()
+                    with open(fname, "wb") as f:
+                        for ch in vr.iter_content(8192):
+                            f.write(ch)
+                used_urls.add(url)
+                downloaded = fname
+                print(f"시네마틱 영상 확보 ({idx+1}/{len(segments)}): {mkey}")
+                break
+            except Exception as e:
+                print(f"영상 다운로드 재시도({e})")
+
+        if not downloaded:
+            downloaded = chosen_files[-1]
+        chosen_files.append(downloaded)
+
+    return chosen_files
 
 
 def get_duration(path):
-    return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], text=True).strip())
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
+        text=True,
+    ).strip()
+    return float(out)
 
 
-async def generate_deadpan_voice(caption, idx, is_twist=False, is_last=False):
-    raw_mp3, clean_wav = f"v_{idx}_raw.mp3", f"v_{idx}.wav"
-    speech = re.sub(r"[^\x20-\x7E]", "", caption).strip()
+async def generate_calm_voice(narration, idx, is_last=False):
+    raw_mp3 = f"voice_raw_{idx}.mp3"
+    clean_wav = f"voice_{idx}.wav"
+    speech = narration.replace("*", "").strip()
+
     try:
-        await edge_tts.Communicate(speech, voice="en-US-BrianNeural", rate="+20%", pitch="-5Hz").save(raw_mp3)
+        comm = edge_tts.Communicate(speech, voice="ko-KR-InJoonNeural", rate="+5%", pitch="-6Hz")
+        await comm.save(raw_mp3)
     except Exception:
-        await edge_tts.Communicate(speech, voice="en-US-GuyNeural", rate="+20%", pitch="-5Hz").save(raw_mp3)
+        comm = edge_tts.Communicate(speech, voice="ko-KR-HyunsuMultilingualNeural", rate="+4%", pitch="-5Hz")
+        await comm.save(raw_mp3)
 
-    af = "silenceremove=start_periods=1:start_silence=0.01:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_silence=0.03:start_threshold=-42dB,areverse,aresample=44100"
-    af += f",apad=pad_dur={0.42 if is_last else (0.28 if is_twist else 0.14)}"
-    subprocess.run(["ffmpeg", "-y", "-i", raw_mp3, "-af", af, "-ac", "2", clean_wav], check=True)
-    return clean_wav, max(1.35, get_duration(clean_wav))
+    trimmed_wav = f"voice_trim_{idx}.wav"
+    subprocess.run([
+        "ffmpeg", "-y", "-i", raw_mp3,
+        "-af", "silenceremove=start_periods=1:start_silence=0.02:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_silence=0.08:start_threshold=-45dB,areverse,aresample=44100",
+        "-ac", "2", trimmed_wav
+    ], check=True)
+
+    raw_dur = get_duration(trimmed_wav)
+    pause = 0.85 if is_last else 0.35
+    # 30fps의 정확한 정수 프레임 배수(0.1초 단위)로 맞춰 디졸브 전환 오차 제거
+    snapped_dur = round(math.ceil((raw_dur + pause) * 10) / 10.0, 1)
+
+    subprocess.run([
+        "ffmpeg", "-y", "-i", trimmed_wav,
+        "-af", f"apad,atrim=0:{snapped_dur:.1f}",
+        "-ar", "44100", "-ac", "2", clean_wav
+    ], check=True)
+    return clean_wav, snapped_dur
 
 
-def render_meme_cut(img_path, dur, idx, is_shake=False):
-    out = f"scene_{idx}.mp4"
-    frames = max(24, int(round(dur * 30)))
-    m = idx % 3
-    if m == 0:
-        zp = f"zoompan=z='1+0.26*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1160x2060:fps=30"
-    elif m == 1:
-        zp = f"zoompan=z='1.26-0.24*(on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1160x2060:fps=30"
+def render_cinematic_clip(raw_mp4, dur, fade_overlap, idx, is_last=False):
+    out_mp4 = f"scene_{idx}.mp4"
+    render_len = dur if is_last else round(dur + fade_overlap, 1)
+    src_dur = get_duration(raw_mp4)
+
+    vf = (
+        "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:1920,setsar=1,fps=30,"
+        "eq=contrast=1.10:saturation=0.76:brightness=-0.10,"
+        "vignette=PI/5,settb=1/30000"
+    )
+
+    if src_dur > render_len + 1.5:
+        ss = round((idx * 1.7) % max(0.3, src_dur - render_len - 0.5), 2)
+        cmd = [
+            "ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", raw_mp4,
+            "-t", f"{render_len:.1f}", "-vf", vf, "-an",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+            out_mp4,
+        ]
     else:
-        zp = f"zoompan=z='1.22':x='(iw-iw/zoom)*min(1,on/{frames})':y='ih/2-(ih/zoom/2)':d={frames}:s=1160x2060:fps=30"
+        cmd = [
+            "ffmpeg", "-y", "-stream_loop", "-1", "-i", raw_mp4,
+            "-t", f"{render_len:.1f}", "-vf", vf, "-an",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+            out_mp4,
+        ]
+    subprocess.run(cmd, check=True)
+    return out_mp4
 
-    crop_f = "crop=1080:1920:40+28*sin(n*2.0)*exp(-n/10):70+28*cos(n*2.4)*exp(-n/10),fade=t=in:st=0:d=0.05:color=white" if is_shake else "crop=1080:1920:40:70"
-    vf = f"scale=2320:4120:force_original_aspect_ratio=increase:flags=lanczos,crop=2320:4120,{zp},setsar=1,{crop_f},eq=contrast=1.10:saturation=1.24:brightness=0.02,unsharp=5:5:0.65:5:5:0.0"
-    subprocess.run(["ffmpeg", "-y", "-i", img_path, "-vf", vf, "-t", f"{dur:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out], check=True)
-    return out
 
-
-def prepare_meme_audio():
-    sr = 44100
-    for fname, url, ms in [
-        ("sfx_pop.wav", "https://assets.mixkit.co/active_storage/sfx/2356/2356-preview.mp3", 0.45),
-        ("sfx_boom.wav", "https://assets.mixkit.co/active_storage/sfx/2908/2908-preview.mp3", 1.1),
-        ("sfx_whoosh.wav", "https://assets.mixkit.co/active_storage/sfx/1490/1490-preview.mp3", 0.55),
-        ("sfx_ding.wav", "https://assets.mixkit.co/active_storage/sfx/586/586-preview.mp3", 0.75),
-    ]:
+def prepare_ambient_bgm():
+    bgm_urls = [
+        "https://assets.mixkit.co/music/132/132.mp3",
+        "https://assets.mixkit.co/music/239/239.mp3",
+        "https://assets.mixkit.co/music/736/736.mp3",
+        "https://files.freemusicarchive.org/storage-freemusicarchive-org/tracks/0BJeQ5LxFZFAwUdexbeR3sVentOpAZSevoDgzTPc.mp3",
+    ]
+    for url in bgm_urls:
         try:
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://mixkit.co/"}, timeout=20)
-            r.raise_for_status()
-            with open(f"raw_{fname}.mp3", "wb") as f:
-                f.write(r.content)
-            subprocess.run(["ffmpeg", "-y", "-i", f"raw_{fname}.mp3", "-af", "silenceremove=start_periods=1:start_threshold=-38dB", "-t", str(ms), "-ar", "44100", "-ac", "2", fname], check=True)
-        except Exception:
-            with wave.open(fname, "wb") as wf:
-                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
-                wf.writeframes(b"".join(struct.pack("<h", int(math.sin(2 * math.pi * 800 * (i / sr)) * math.exp(-(i / sr) * 10) * 20000)) for i in range(int(sr * 0.25))))
-
-    bgm_urls = ["https://assets.mixkit.co/music/130/130.mp3", "https://assets.mixkit.co/music/32/32.mp3", "https://assets.mixkit.co/music/10/10.mp3"]
-    random.shuffle(bgm_urls)
-    for b_url in bgm_urls:
-        try:
-            r = requests.get(b_url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://mixkit.co/"}, timeout=25)
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://mixkit.co/"}, timeout=25)
             if r.ok and len(r.content) > 5000:
                 with open("bgm_raw.mp3", "wb") as f:
                     f.write(r.content)
                 subprocess.run(["ffmpeg", "-y", "-i", "bgm_raw.mp3", "-ar", "44100", "-ac", "2", "bgm.wav"], check=True)
+                print(f"감성 BGM 로드 완료: {url}")
                 return "bgm.wav"
         except Exception:
             pass
-    raise RuntimeError("BGM 다운로드 실패")
 
+    # 백업: 부드러운 몽환 앰비언트 피아노/패드 코드 (Am9 - Fmaj7 - Cmaj7 - G6)
+    sr = 44100
+    chords = [
+        [220.0, 261.63, 329.63, 392.0],
+        [174.61, 220.0, 261.63, 329.63],
+        [130.81, 196.0, 246.94, 329.63],
+        [196.0, 246.94, 293.66, 329.63],
+    ]
+    samples = []
+    chord_sec = 3.0
+    total_s = len(chords) * chord_sec
+    for i in range(int(sr * total_s)):
+        t = i / sr
+        c_idx = int(t // chord_sec) % len(chords)
+        ct = t % chord_sec
+        env = math.sin(min(1.0, ct / 0.6) * math.pi / 2) * math.sin(min(1.0, (chord_sec - ct) / 0.6) * math.pi / 2)
+        val = sum(math.sin(2 * math.pi * f * t) for f in chords[c_idx]) / 4.0
+        samples.append(val * 0.45 * env)
 
-def clean_ascii(txt):
-    return re.sub(r"[^\x20-\x7E]", "", txt).replace("{", "").replace("}", "").strip()
+    with wave.open("bgm_pad.wav", "wb") as wf:
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+        wf.writeframes(b"".join(struct.pack("<h", max(-32767, min(32767, int(s * 32767)))) for s in samples))
+    subprocess.run(["ffmpeg", "-y", "-i", "bgm_pad.wav", "-af", "lowpass=f=600", "-ar", "44100", "-ac", "2", "bgm.wav"], check=True)
+    return "bgm.wav"
 
 
 def cs_to_ass(cs):
     return f"{cs // 360000}:{(cs % 360000) // 6000:02d}:{(cs % 6000) // 100:02d}.{cs % 100:02d}"
 
 
-def create_meme_ass(top_hook, timings, font_name, total_dur, ass_path="subs.ass"):
+def split_clean_phrases(text, max_chars=13):
+    raw_clauses = [p.strip() for p in text.replace("?", "?|").replace(".", ".|").replace(",", ",|").split("|") if p.strip()]
+    chunks = []
+    for clause in raw_clauses:
+        words = clause.split()
+        cur = ""
+        for w in words:
+            if cur and len(cur) + 1 + len(w) > max_chars:
+                chunks.append(cur)
+                cur = w
+            else:
+                cur = f"{cur} {w}".strip()
+        if cur:
+            chunks.append(cur)
+    return chunks or [text]
+
+
+def highlight_warm_gold(text, hw):
+    clean = text.replace("{", "").replace("}", "")
+    hw = (hw or "").replace("{", "").replace("}", "").strip()
+    if hw and hw in clean:
+        return clean.replace(hw, f"{{\\c&H0080D8FF&}}{hw}{{\\c&HFFFFFF&}}")
+    for p in hw.split():
+        if len(p) >= 2 and p in clean:
+            return clean.replace(p, f"{{\\c&H0080D8FF&}}{p}{{\\c&HFFFFFF&}}")
+    return clean
+
+
+def create_minimal_ass(top1, top2, seg_data, total_dur, font_name, ass_path="subs.ass"):
+    c1, c2 = top1.replace("{", "").replace("}", "").strip(), top2.replace("{", "").replace("}", "").strip()
+    total_cs = int(round(total_dur * 100))
+
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -219,77 +346,154 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: TopMeme,{font_name},72,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,0,0,0,0,100,100,1,0,1,8,3,8,50,50,140,1
-Style: CapMeme,{font_name},84,&H0000E6FF,&H000000FF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,10,4,2,55,55,400,1
+Style: TopHeader,{font_name},56,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,3,3,8,70,70,220,1
+Style: CleanSub,{font_name},64,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,4,3,2,80,80,360,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines = [header, f"Dialogue: 1,0:00:00.00,{cs_to_ass(int(round(total_dur * 100)))},TopMeme,,0,0,0,,{clean_ascii(top_hook)}\n"]
-    cur = 0.0
-    for cap, dur in timings:
-        s_cs, e_cs = int(round(cur * 100)) + 2, int(round((cur + dur) * 100)) - 3
-        lines.append(f"Dialogue: 0,{cs_to_ass(s_cs)},{cs_to_ass(e_cs)},CapMeme,,0,0,0,,{clean_ascii(cap)}\n")
-        cur += dur
+    lines = [
+        header,
+        f"Dialogue: 1,0:00:00.00,{cs_to_ass(total_cs)},TopHeader,,0,0,0,,{{\\fad(400,500)\\c&HFFFFFF&}}{c1}\\N{{\\c&H0080D8FF&}}{c2}\n",
+    ]
+
+    cur_sec = 0.0
+    prev_end_cs = 0
+    for idx, (text, hw, dur) in enumerate(seg_data):
+        pause = 0.85 if idx == len(seg_data) - 1 else 0.35
+        speak_dur = max(0.6, dur - pause)
+        chunks = split_clean_phrases(text, max_chars=13)
+        weights = [max(1, len(c.replace(" ", ""))) for c in chunks]
+        total_w = sum(weights)
+
+        seg_start_cs = int(round(cur_sec * 100))
+        seg_end_cs = int(round((cur_sec + speak_dur) * 100))
+        t_ptr = cur_sec
+
+        for ic, (c, w) in enumerate(zip(chunks, weights)):
+            cd = speak_dur * (w / total_w)
+            s_cs = max(prev_end_cs + 3, int(round(t_ptr * 100)) if ic > 0 else seg_start_cs)
+            e_cs = min(seg_end_cs - 2, max(s_cs + 15, int(round((t_ptr + cd) * 100)) - 3))
+            if s_cs >= e_cs:
+                e_cs = s_cs + 15
+            styled = highlight_warm_gold(c, hw)
+            lines.append(f"Dialogue: 0,{cs_to_ass(s_cs)},{cs_to_ass(e_cs)},CleanSub,,0,0,0,,{{\\fad(90,70)}}{styled}\n")
+            prev_end_cs = e_cs
+            t_ptr += cd
+        cur_sec += dur
+
     with open(ass_path, "w", encoding="utf-8") as f:
         f.writelines(lines)
 
 
-def build_meme_video(scene_videos, voice_files, sfx_events, bgm_path, total_dur, ass_path="subs.ass", out="final_shorts.mp4"):
-    with open("v_concat.txt", "w", encoding="utf-8") as f:
-        f.writelines(f"file '{sv}'\n" for sv in scene_videos)
-    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "v_concat.txt", "-c", "copy", "merged.mp4"], check=True)
+def build_final_minimal(scene_videos, durations, voice_files, bgm_path, fade_overlap, ass_path="subs.ass", out="final_shorts.mp4"):
+    total_dur = round(sum(durations), 1)
+    n = len(scene_videos)
 
-    v_in = [x for vf in voice_files for x in ("-i", vf)]
-    subprocess.run(["ffmpeg", "-y", *v_in, "-filter_complex", "".join(f"[{i}:a]" for i in range(len(voice_files))) + f"concat=n={len(voice_files)}:v=0:a=1[aout]", "-map", "[aout]", "-ar", "44100", "-ac", "2", "voice_full.wav"], check=True)
+    if n == 1:
+        subprocess.run(["ffmpeg", "-y", "-i", scene_videos[0], "-c", "copy", "video_merged.mp4"], check=True)
+    else:
+        v_inputs = [x for sv in scene_videos for x in ("-i", sv)]
+        xf_parts = []
+        cum = 0.0
+        prev_lbl = "[0:v]"
+        for i in range(1, n):
+            cum = round(cum + durations[i - 1], 1)
+            out_lbl = "[vmerged]" if i == n - 1 else f"[vx{i}]"
+            xf_parts.append(f"{prev_lbl}[{i}:v]xfade=transition=fade:duration={fade_overlap:.1f}:offset={cum:.1f}{out_lbl}")
+            prev_lbl = out_lbl
 
-    cmd = ["ffmpeg", "-y", "-i", "merged.mp4", "-i", "voice_full.wav", "-stream_loop", "-1", "-i", bgm_path]
-    fparts = [
-        f"[0:v]drawbox=x=0:y=0:w=1080:h=290:color=black@0.58:t=fill,subtitles=filename={ass_path}:fontsdir=.[vout]",
-        "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.65[voice]",
-        "[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.22[bgm]",
-    ]
-    labels, idx_in = ["[voice]", "[bgm]"], 3
-    for i, (t_sec, s_type) in enumerate(sfx_events):
-        ms = int(round(t_sec * 1000))
-        sf = f"sfx_{s_type}.wav" if os.path.exists(f"sfx_{s_type}.wav") else "sfx_pop.wav"
-        cmd.extend(["-i", sf])
-        fparts.append(f"[{idx_in}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume=0.78[s{i}]")
-        labels.append(f"[s{i}]")
-        idx_in += 1
+        subprocess.run([
+            "ffmpeg", "-y", *v_inputs,
+            "-filter_complex", ";".join(xf_parts),
+            "-map", "[vmerged]",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "video_merged.mp4",
+        ], check=True)
 
-    fparts.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,afade=t=out:st={max(0.5, total_dur - 0.4):.2f}:d=0.4[aout]")
-    cmd.extend(["-filter_complex", ";".join(fparts), "-map", "[vout]", "-map", "[aout]", "-t", f"{total_dur:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-pix_fmt", "yuv420p", out])
-    subprocess.run(cmd, check=True)
+    a_inputs = [x for vf in voice_files for x in ("-i", vf)]
+    subprocess.run([
+        "ffmpeg", "-y", *a_inputs,
+        "-filter_complex", "".join(f"[{i}:a]" for i in range(n)) + f"concat=n={n}:v=0:a=1[aout]",
+        "-map", "[aout]", "-ar", "44100", "-ac", "2", "voice_full.wav",
+    ], check=True)
+
+    fade_start = max(0.5, total_dur - 1.0)
+    subprocess.run([
+        "ffmpeg", "-y",
+        "-i", "video_merged.mp4",
+        "-i", "voice_full.wav",
+        "-stream_loop", "-1", "-i", bgm_path,
+        "-filter_complex",
+        f"[0:v]subtitles=filename={ass_path}:fontsdir=.[vout];"
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.55[voice];"
+        "[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.20[bgm];"
+        f"[voice][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,afade=t=out:st={fade_start:.2f}:d=1.0[aout]",
+        "-map", "[vout]", "-map", "[aout]",
+        "-t", f"{total_dur:.1f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:a", "aac", "-b:a", "192k", "-pix_fmt", "yuv420p",
+        out,
+    ], check=True)
 
 
 def upload_yt(video_path, title, description):
-    creds = Credentials(token=None, refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"].strip(), token_uri="https://oauth2.googleapis.com/token", client_id=os.environ["YOUTUBE_CLIENT_ID"].strip(), client_secret=os.environ["YOUTUBE_CLIENT_SECRET"].strip(), scopes=["https://www.googleapis.com/auth/youtube.upload"])
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"].strip(),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["YOUTUBE_CLIENT_ID"].strip(),
+        client_secret=os.environ["YOUTUBE_CLIENT_SECRET"].strip(),
+        scopes=["https://www.googleapis.com/auth/youtube.upload"],
+    )
     yt = build("youtube", "v3", credentials=creds)
-    req = yt.videos().insert(part="snippet,status", body={"snippet": {"title": title[:95], "description": description, "tags": ["memes", "funny", "animals", "shorts"], "categoryId": "23"}, "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False}}, media_body=MediaFileUpload(video_path, chunksize=-1, resumable=True))
-    print("유튜브 업로드 완료!", req.execute()["id"])
+    req = yt.videos().insert(
+        part="snippet,status",
+        body={
+            "snippet": {
+                "title": title[:95],
+                "description": description,
+                "tags": ["Shorts", "쇼츠", "심리학", "뇌과학", "우주", "영적성장"],
+                "categoryId": "22",
+            },
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+        },
+        media_body=MediaFileUpload(video_path, chunksize=-1, resumable=True),
+    )
+    print("유튜브 업로드 완료! Video ID:", req.execute()["id"])
 
 
 if __name__ == "__main__":
-    font_name = download_meme_font()
-    bgm_path = prepare_meme_audio()
+    FADE_SEC = 0.4
+    print("0. 폰트 & 감성 앰비언트 BGM 준비 중...")
+    font_name = load_clean_font()
+    bgm_path = prepare_ambient_bgm()
+
+    print("1. 아카이브 전용 차분한 대본 생성 중...")
     plan = generate_script()
-    print("제목:", plan["title"], "| 캐릭터/화풍:", plan["consistent_style"])
+    print("제목:", plan["title"])
 
-    svids, vfiles, timings, sfx_events, cur = [], [], [], [], 0.0
-    total_sc = len(plan["scenes"])
-    for idx, sc in enumerate(plan["scenes"]):
-        is_tw = (sc["sfx_type"] == "boom")
-        vp, dur = asyncio.run(generate_deadpan_voice(sc["caption"], idx, is_twist=is_tw, is_last=(idx == total_sc - 1)))
-        img = generate_meme_image(f"{plan['consistent_style']}, {sc['image_prompt']}", idx)
-        svids.append(render_meme_cut(img, dur, idx, is_shake=is_tw))
-        vfiles.append(vp)
-        sfx_events.append((cur, sc["sfx_type"]))
-        timings.append((sc["caption"], dur))
-        cur += dur
+    raw_clips = fetch_mood_videos(plan["segments"])
 
-    create_meme_ass(plan["top_meme_hook"], timings, font_name, cur)
-    build_meme_video(svids, vfiles, sfx_events, bgm_path, cur)
+    scene_videos, durations, voice_files, seg_data = [], [], [], []
+    total_segs = len(plan["segments"])
+    for idx, seg in enumerate(plan["segments"]):
+        is_last = (idx == total_segs - 1)
+        vp, dur = asyncio.run(generate_calm_voice(seg["narration"], idx, is_last=is_last))
+        sv = render_cinematic_clip(raw_clips[idx], dur, FADE_SEC, idx, is_last=is_last)
+        scene_videos.append(sv)
+        durations.append(dur)
+        voice_files.append(vp)
+        seg_data.append((seg["narration"], seg["highlight_word"], dur))
+
+    total_dur = round(sum(durations), 1)
+    print(f"2. 깔끔한 자막 생성 중 (총 길이 {total_dur}초)...")
+    create_minimal_ass(plan["top_title_1"], plan["top_title_2"], seg_data, total_dur, font_name)
+
+    print("3. 디졸브 전환 & 최종 렌더링 중...")
+    build_final_minimal(scene_videos, durations, voice_files, bgm_path, FADE_SEC)
+
+    print("4. 유튜브 업로드 중...")
     try:
         upload_yt("final_shorts.mp4", plan["title"], plan["description"])
     except Exception as e:
