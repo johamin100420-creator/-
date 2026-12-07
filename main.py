@@ -67,16 +67,31 @@ def generate_script():
     - description: 차분한 요약 + 해시태그 (#쇼츠 #심리학 #뇌과학 #우주 #영적성장 #Shorts).
     """
 
-    res = client.interactions.create(
-        model="gemini-3.8-flash",
-        input=prompt,
-        response_format={
-            "type": "text",
-            "mime_type": "application/json",
-            "schema": MinimalArchivePlan.model_json_schema(),
-        },
-    )
-    return json.loads(res.output_text)
+    models_to_try = [
+        ("gemini-3.8-flash", 15),
+        ("gemini-3.8-flash", 25),
+        ("gemini-4-hydrogen", 15),
+        ("gemini-4-hydrogen", 25),
+    ]
+    last_err = None
+    for model_name, wait_sec in models_to_try:
+        try:
+            print(f"제미나이 호출 시도: {model_name}")
+            res = client.interactions.create(
+                model=model_name,
+                input=prompt,
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": MinimalArchivePlan.model_json_schema(),
+                },
+            )
+            return json.loads(res.output_text)
+        except Exception as e:
+            last_err = e
+            print(f"{model_name} 일시 혼잡/오류 -> {wait_sec}초 대기 후 재시도: {e}")
+            time.sleep(wait_sec)
+    raise last_err
 
 
 def load_clean_font():
@@ -178,7 +193,10 @@ def fetch_mood_videos(segments):
                 print(f"영상 다운로드 재시도({e})")
 
         if not downloaded:
-            downloaded = chosen_files[-1]
+            if chosen_files:
+                downloaded = chosen_files[-1]
+            else:
+                raise RuntimeError("Pixabay에서 감성 영상을 가져오지 못했습니다.")
         chosen_files.append(downloaded)
 
     return chosen_files
@@ -213,7 +231,6 @@ async def generate_calm_voice(narration, idx, is_last=False):
 
     raw_dur = get_duration(trimmed_wav)
     pause = 0.85 if is_last else 0.35
-    # 30fps의 정확한 정수 프레임 배수(0.1초 단위)로 맞춰 디졸브 전환 오차 제거
     snapped_dur = round(math.ceil((raw_dur + pause) * 10) / 10.0, 1)
 
     subprocess.run([
@@ -276,7 +293,6 @@ def prepare_ambient_bgm():
         except Exception:
             pass
 
-    # 백업: 부드러운 몽환 앰비언트 피아노/패드 코드 (Am9 - Fmaj7 - Cmaj7 - G6)
     sr = 44100
     chords = [
         [220.0, 261.63, 329.63, 392.0],
