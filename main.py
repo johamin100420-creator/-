@@ -1,10 +1,30 @@
-import asyncio, json, math, os, random, struct, subprocess, time, wave
+import asyncio, json, math, os, random, shutil, struct, subprocess, sys, time, wave
 import requests, edge_tts
 from google import genai
 from pydantic import BaseModel
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+
+def load_keys_file(path="keys.txt"):
+    if not os.path.exists(path):
+        return
+    with open(path, "r", encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and v and "여기에_" not in v:
+                os.environ[k] = v
 
 
 class Segment(BaseModel):
@@ -42,7 +62,10 @@ SAFE_VISUAL_MOODS = {
 
 
 def generate_script():
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("keys.txt 파일에 GEMINI_API_KEY를 넣어주세요.")
+    client = genai.Client(api_key=api_key)
     topic = random.choice(ARCHIVE_TOPICS)
     mood_keys = ", ".join(SAFE_VISUAL_MOODS.keys())
 
@@ -68,15 +91,15 @@ def generate_script():
     """
 
     models_to_try = [
-        ("gemini-3.8-flash", 15),
-        ("gemini-3.8-flash", 25),
-        ("gemini-4-hydrogen", 15),
-        ("gemini-4-hydrogen", 25),
+        ("gemini-3.8-flash", 10),
+        ("gemini-3.8-flash", 20),
+        ("gemini-4-hydrogen", 10),
+        ("gemini-4-hydrogen", 20),
     ]
     last_err = None
     for model_name, wait_sec in models_to_try:
         try:
-            print(f"제미나이 호출 시도: {model_name}")
+            print(f"제미나이 대본 생성 시도: {model_name}")
             res = client.interactions.create(
                 model=model_name,
                 input=prompt,
@@ -89,29 +112,32 @@ def generate_script():
             return json.loads(res.output_text)
         except Exception as e:
             last_err = e
-            print(f"{model_name} 일시 혼잡/오류 -> {wait_sec}초 대기 후 재시도: {e}")
+            print(f"{model_name} 일시 혼잡 -> {wait_sec}초 후 재시도: {e}")
             time.sleep(wait_sec)
     raise last_err
 
 
 def load_clean_font():
-    for fname, url in [
-        ("Pretendard-Bold.ttf", "https://github.com/orioncactus/pretendard/raw/main/packages/pretendard/dist/public/static/Pretendard-Bold.ttf"),
-        ("NanumGothicBold.ttf", "https://github.com/google/fonts/raw/main/ofl/nanumgothic/NanumGothic-Bold.ttf"),
-    ]:
-        try:
-            if not os.path.exists(fname):
-                r = requests.get(url, timeout=25)
-                if r.ok and len(r.content) > 100000:
-                    with open(fname, "wb") as f:
-                        f.write(r.content)
-            if os.path.exists(fname):
-                fam = subprocess.check_output(["fc-query", "--format=%{family[0]}", fname], text=True).strip()
-                if fam:
-                    print(f"고급 폰트 적용: {fname} -> {fam}")
-                    return fam
-        except Exception as e:
-            print(f"폰트 로드 건너뜀({fname}): {e}")
+    if os.name == "nt":
+        return "Malgun Gothic"
+
+    if shutil.which("fc-query"):
+        for fname, url in [
+            ("Pretendard-Bold.ttf", "https://github.com/orioncactus/pretendard/raw/main/packages/pretendard/dist/public/static/Pretendard-Bold.ttf"),
+            ("NanumGothicBold.ttf", "https://github.com/google/fonts/raw/main/ofl/nanumgothic/NanumGothic-Bold.ttf"),
+        ]:
+            try:
+                if not os.path.exists(fname):
+                    r = requests.get(url, timeout=25)
+                    if r.ok and len(r.content) > 100000:
+                        with open(fname, "wb") as f:
+                            f.write(r.content)
+                if os.path.exists(fname):
+                    fam = subprocess.check_output(["fc-query", "--format=%{family[0]}", fname], text=True).strip()
+                    if fam:
+                        return fam
+            except Exception:
+                pass
     return "Noto Sans CJK KR"
 
 
@@ -128,7 +154,7 @@ def safe_get(url, params=None, headers=None, timeout=30, stream=False):
 def fetch_mood_videos(segments):
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
-        raise RuntimeError("PIXABAY_API_KEY가 필요합니다.")
+        raise RuntimeError("keys.txt 파일에 PIXABAY_API_KEY를 넣어주세요.")
     headers = {"User-Agent": "Mozilla/5.0"}
 
     cache = {}
@@ -141,7 +167,7 @@ def fetch_mood_videos(segments):
         queries = SAFE_VISUAL_MOODS.get(mood_key, SAFE_VISUAL_MOODS["night_walk"])
         pool = []
         for q in queries:
-            time.sleep(0.8)
+            time.sleep(0.7)
             r = safe_get(
                 "https://pixabay.com/api/videos/",
                 params={"key": api_key, "q": q, "video_type": "film", "per_page": 20, "safesearch": "true"},
@@ -178,7 +204,7 @@ def fetch_mood_videos(segments):
             if url in used_urls:
                 continue
             try:
-                time.sleep(0.7)
+                time.sleep(0.5)
                 fname = f"raw_clip_{idx}.mp4"
                 with safe_get(url, headers=headers, timeout=60, stream=True) as vr:
                     vr.raise_for_status()
@@ -190,13 +216,13 @@ def fetch_mood_videos(segments):
                 print(f"시네마틱 영상 확보 ({idx+1}/{len(segments)}): {mkey}")
                 break
             except Exception as e:
-                print(f"영상 다운로드 재시도({e})")
+                print(f"영상 재시도({e})")
 
         if not downloaded:
             if chosen_files:
                 downloaded = chosen_files[-1]
             else:
-                raise RuntimeError("Pixabay에서 감성 영상을 가져오지 못했습니다.")
+                raise RuntimeError("Pixabay에서 영상을 가져오지 못했습니다. PIXABAY_API_KEY를 확인하세요.")
         chosen_files.append(downloaded)
 
     return chosen_files
@@ -275,6 +301,10 @@ def render_cinematic_clip(raw_mp4, dur, fade_overlap, idx, is_last=False):
 
 
 def prepare_ambient_bgm():
+    if os.path.exists("bgm.mp3"):
+        subprocess.run(["ffmpeg", "-y", "-i", "bgm.mp3", "-ar", "44100", "-ac", "2", "bgm.wav"], check=True)
+        return "bgm.wav"
+
     bgm_urls = [
         "https://assets.mixkit.co/music/132/132.mp3",
         "https://assets.mixkit.co/music/239/239.mp3",
@@ -288,7 +318,7 @@ def prepare_ambient_bgm():
                 with open("bgm_raw.mp3", "wb") as f:
                     f.write(r.content)
                 subprocess.run(["ffmpeg", "-y", "-i", "bgm_raw.mp3", "-ar", "44100", "-ac", "2", "bgm.wav"], check=True)
-                print(f"감성 BGM 로드 완료: {url}")
+                print("감성 BGM 로드 완료!")
                 return "bgm.wav"
         except Exception:
             pass
@@ -454,12 +484,19 @@ def build_final_minimal(scene_videos, durations, voice_files, bgm_path, fade_ove
 
 
 def upload_yt(video_path, title, description):
+    rt = os.environ.get("YOUTUBE_REFRESH_TOKEN", "").strip()
+    cid = os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
+    cs = os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip()
+    if not rt or not cid or not cs:
+        print("유튜브 키가 비어 있어 내 컴퓨터 폴더 저장(final_shorts.mp4)만 완료합니다.")
+        return
+
     creds = Credentials(
         token=None,
-        refresh_token=os.environ["YOUTUBE_REFRESH_TOKEN"].strip(),
+        refresh_token=rt,
         token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["YOUTUBE_CLIENT_ID"].strip(),
-        client_secret=os.environ["YOUTUBE_CLIENT_SECRET"].strip(),
+        client_id=cid,
+        client_secret=cs,
         scopes=["https://www.googleapis.com/auth/youtube.upload"],
     )
     yt = build("youtube", "v3", credentials=creds)
@@ -480,6 +517,7 @@ def upload_yt(video_path, title, description):
 
 
 if __name__ == "__main__":
+    load_keys_file("keys.txt")
     FADE_SEC = 0.4
     print("0. 폰트 & 감성 앰비언트 BGM 준비 중...")
     font_name = load_clean_font()
@@ -509,8 +547,8 @@ if __name__ == "__main__":
     print("3. 디졸브 전환 & 최종 렌더링 중...")
     build_final_minimal(scene_videos, durations, voice_files, bgm_path, FADE_SEC)
 
-    print("4. 유튜브 업로드 중...")
+    print("4. 유튜브 업로드 확인 중...")
     try:
         upload_yt("final_shorts.mp4", plan["title"], plan["description"])
     except Exception as e:
-        print("업로드 건너뜀:", e)
+        print("업로드 건너뜀 (final_shorts.mp4 파일은 폴더에 정상 저장됨):", e)
