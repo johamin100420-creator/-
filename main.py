@@ -52,12 +52,21 @@ ARCHIVE_TOPICS = [
 ]
 
 SAFE_VISUAL_MOODS = {
-    "night_walk": ["silhouette walking night", "lonely street night", "dark city rain"],
-    "cosmos": ["milky way stars", "nebula galaxy space", "earth from space dark"],
-    "ocean_mist": ["dark ocean waves", "misty forest fog", "storm clouds dark"],
-    "light_hope": ["sunlight rays forest", "golden light shadow", "sunrise horizon dark"],
-    "time_mind": ["hourglass sand", "clock dark", "candle flame dark"],
-    "luxury_calm": ["night city skyline", "rain on window", "sculpture museum dark"],
+    "night_city": ["night city skyline lights", "rainy neon street night", "car lights bokeh night"],
+    "silhouette_walk": ["silhouette walking sunset", "man standing cliff", "person walking fog"],
+    "cosmos_galaxy": ["milky way night sky", "deep space nebula", "aurora borealis night"],
+    "golden_light": ["sunlight rays forest", "golden dust particles", "sunrise mountain peak"],
+    "ocean_waves": ["dark ocean waves", "calm sea sunset reflection", "underwater light rays"],
+    "time_clock": ["hourglass sand", "antique clock gears", "pocket watch dark"],
+    "candle_fire": ["candle flame dark", "sparks fire night", "incense smoke dark"],
+    "rain_window": ["raindrops window night", "rain puddle reflection", "lightning storm clouds"],
+    "statue_art": ["marble sculpture museum", "chess board dark", "ancient temple pillars"],
+    "mind_eye": ["human eye iris", "light prism dark", "abstract light waves"],
+    "luxury_gold": ["gold particles abstract", "sparkling bokeh gold", "modern glass architecture"],
+    "misty_forest": ["misty pine forest", "waterfall mist", "autumn forest path"],
+    "book_study": ["old library books", "writing pen notebook", "coffee steam morning"],
+    "future_tech": ["digital network abstract", "futuristic tunnel light", "earth globe space"],
+    "mirror_shadow": ["person looking mirror", "dramatic shadow silhouette", "spiral staircase architecture"],
 }
 
 
@@ -85,10 +94,12 @@ def generate_script():
     - segment 3 (세 번째): "세 번째, ..." 로 시작하는 공백 포함 22~30자 문장.
     - segment 4 (마무리 & 저장 유도): 공백 포함 15~22자 한 줄. (예: "이미 시작됐다면, 지금 이 영상을 저장해 두세요.")
 
+    [화면 다양성 규칙]
+    - visual_mood는 반드시 [{mood_keys}] 중에서 고르되, 5개 segment가 **전부 서로 다른 visual_mood** 를 가지도록 배치해줘!
+
     [추가 필드]
     - top_title_1, top_title_2: 상단 2줄 제목. 각 공백 포함 6~10자 이내. (스크롤 멈출 만큼 직관적이고 궁금하게!)
     - highlight_word: 각 segment의 narration 안에 실제로 똑같이 들어있는 핵심 단어 1개 (2~5자).
-    - visual_mood: 반드시 [{mood_keys}] 중 가장 어울리는 영어 키 1개.
     - title: 유튜브 제목 (#Shorts 포함 45자 이내).
     - description: 요약 + 해시태그 (#쇼츠 #심리학 #뇌과학 #우주 #끌어당김 #Shorts).
     """
@@ -153,56 +164,100 @@ def safe_get(url, params=None, headers=None, timeout=30, stream=False):
     return r
 
 
+def load_used_clip_ids(path="used_clips.txt"):
+    if not os.path.exists(path):
+        return []
+    with open(path, "r", encoding="utf-8") as f:
+        return [x.strip() for x in f if x.strip()]
+
+
+def save_used_clip_ids(ids_list, path="used_clips.txt"):
+    trimmed = ids_list[-120:]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(trimmed))
+
+
 def fetch_mood_videos(segments):
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("keys.txt 파일에 PIXABAY_API_KEY를 넣어주세요.")
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    cache = {}
+    # 한 영상 안에서 같은 분위기 중복 방지
+    all_keys = list(SAFE_VISUAL_MOODS.keys())
+    used_moods = set()
+    final_moods = []
+    for seg in segments:
+        mkey = seg["visual_mood"] if seg["visual_mood"] in SAFE_VISUAL_MOODS else random.choice(all_keys)
+        if mkey in used_moods:
+            avail = [k for k in all_keys if k not in used_moods]
+            mkey = random.choice(avail) if avail else mkey
+        used_moods.add(mkey)
+        final_moods.append(mkey)
+
+    recent_ids = load_used_clip_ids()
+    recent_set = set(recent_ids)
     used_urls = set()
     chosen_files = []
 
     def search_pool(mood_key):
-        if mood_key in cache and cache[mood_key]:
-            return cache[mood_key]
-        queries = SAFE_VISUAL_MOODS.get(mood_key, SAFE_VISUAL_MOODS["night_walk"])
-        pool = []
+        queries = list(SAFE_VISUAL_MOODS.get(mood_key, SAFE_VISUAL_MOODS["night_city"]))
+        random.shuffle(queries)
+        fresh_vert, fresh_land, old_pool = [], [], []
+
         for q in queries:
-            time.sleep(0.7)
+            order = random.choice(["popular", "latest"])
+            page = random.choice([1, 2])
+            time.sleep(0.6)
             r = safe_get(
                 "https://pixabay.com/api/videos/",
-                params={"key": api_key, "q": q, "video_type": "film", "per_page": 20, "safesearch": "true"},
+                params={
+                    "key": api_key,
+                    "q": q,
+                    "video_type": "film",
+                    "order": order,
+                    "page": page,
+                    "per_page": 20,
+                    "safesearch": "true",
+                },
                 headers=headers,
             )
-            if r.ok:
-                hits = r.json().get("hits", [])
-                vert, land = [], []
-                for h in hits:
-                    v = h.get("videos", {}).get("large") or h.get("videos", {}).get("medium")
-                    if not v or not v.get("url") or v["url"] in used_urls:
-                        continue
-                    if v.get("height", 0) >= v.get("width", 1):
-                        vert.append(v["url"])
-                    else:
-                        land.append(v["url"])
-                random.shuffle(vert)
-                random.shuffle(land)
-                pool.extend(vert + land)
-            if len(pool) >= 5:
-                break
-        cache[mood_key] = pool
-        return pool
+            hits = r.json().get("hits", []) if r.ok else []
+            if not hits and page > 1:
+                time.sleep(0.5)
+                r = safe_get(
+                    "https://pixabay.com/api/videos/",
+                    params={"key": api_key, "q": q, "video_type": "film", "order": "popular", "page": 1, "per_page": 20, "safesearch": "true"},
+                    headers=headers,
+                )
+                hits = r.json().get("hits", []) if r.ok else []
 
-    for idx, seg in enumerate(segments):
-        mkey = seg["visual_mood"] if seg["visual_mood"] in SAFE_VISUAL_MOODS else "night_walk"
+            for h in hits:
+                vid_id = str(h.get("id", ""))
+                v = h.get("videos", {}).get("large") or h.get("videos", {}).get("medium")
+                if not v or not v.get("url") or v["url"] in used_urls:
+                    continue
+                item = (vid_id, v["url"])
+                if vid_id in recent_set:
+                    old_pool.append(item)
+                elif v.get("height", 0) >= v.get("width", 1):
+                    fresh_vert.append(item)
+                else:
+                    fresh_land.append(item)
+
+        random.shuffle(fresh_vert)
+        random.shuffle(fresh_land)
+        random.shuffle(old_pool)
+        return fresh_vert + fresh_land + old_pool
+
+    for idx, mkey in enumerate(final_moods):
         pool = search_pool(mkey)
         if not pool:
-            pool = search_pool("night_walk")
+            pool = search_pool(random.choice(all_keys))
 
         downloaded = None
         while pool:
-            url = pool.pop(0)
+            vid_id, url = pool.pop(0)
             if url in used_urls:
                 continue
             try:
@@ -214,8 +269,11 @@ def fetch_mood_videos(segments):
                         for ch in vr.iter_content(8192):
                             f.write(ch)
                 used_urls.add(url)
+                if vid_id:
+                    recent_ids.append(vid_id)
+                    recent_set.add(vid_id)
                 downloaded = fname
-                print(f"시네마틱 영상 확보 ({idx+1}/{len(segments)}): {mkey}")
+                print(f"시네마틱 영상 확보 ({idx+1}/{len(final_moods)}): {mkey} [ID:{vid_id}]")
                 break
             except Exception as e:
                 print(f"영상 재시도({e})")
@@ -227,6 +285,7 @@ def fetch_mood_videos(segments):
                 raise RuntimeError("Pixabay에서 영상을 가져오지 못했습니다. PIXABAY_API_KEY를 확인하세요.")
         chosen_files.append(downloaded)
 
+    save_used_clip_ids(recent_ids)
     return chosen_files
 
 
@@ -335,15 +394,16 @@ def render_cinematic_clip(raw_mp4, dur, fade_overlap, idx, is_last=False):
     render_len = dur if is_last else round(dur + fade_overlap, 1)
     src_dur = get_duration(raw_mp4)
 
+    # 과하게 어둡게 뭉개지 않도록 조정해 장면별 색감 차이 유지
     vf = (
         "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
         "crop=1080:1920,setsar=1,fps=30,"
-        "eq=contrast=1.10:saturation=0.76:brightness=-0.10,"
-        "vignette=PI/5,settb=1/30000"
+        "eq=contrast=1.08:saturation=0.92:brightness=-0.03,"
+        "vignette=PI/7,settb=1/30000"
     )
 
     if src_dur > render_len + 1.5:
-        ss = round((idx * 1.7) % max(0.3, src_dur - render_len - 0.5), 2)
+        ss = round((idx * 2.3) % max(0.3, src_dur - render_len - 0.5), 2)
         cmd = [
             "ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", raw_mp4,
             "-t", f"{render_len:.1f}", "-vf", vf, "-an",
