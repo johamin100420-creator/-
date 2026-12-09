@@ -113,12 +113,12 @@ ARCHIVE_TOPICS = [
 
 SAFE_VISUAL_MOODS = {
     "night_city": ["night city skyline lights", "rainy neon street night", "car lights bokeh night"],
-    "silhouette_walk": ["silhouette walking sunset", "man standing cliff", "person walking fog"],
+    "silhouette_walk": ["silhouette walking sunset", "man standing cliff", "lonely street night"],
     "cosmos_galaxy": ["milky way night sky", "deep space nebula", "aurora borealis night"],
     "golden_light": ["sunlight rays forest", "golden dust particles", "sunrise mountain peak"],
     "ocean_waves": ["dark ocean waves", "calm sea sunset reflection", "underwater light rays"],
     "time_clock": ["hourglass sand", "antique clock gears", "pocket watch dark"],
-    "candle_fire": ["candle flame dark", "sparks fire night", "incense smoke dark"],
+    "candle_fire": ["bonfire sparks night", "sparks fire night", "incense smoke dark"],
     "rain_window": ["raindrops window night", "rain puddle reflection", "lightning storm clouds"],
     "statue_art": ["marble sculpture museum", "chess board dark", "ancient temple pillars"],
     "mind_eye": ["human eye iris", "light prism dark", "abstract light waves"],
@@ -126,8 +126,22 @@ SAFE_VISUAL_MOODS = {
     "misty_forest": ["misty pine forest", "waterfall mist", "autumn forest path"],
     "book_study": ["old library books", "writing pen notebook", "coffee steam morning"],
     "future_tech": ["digital network abstract", "futuristic tunnel light", "earth globe space"],
-    "mirror_shadow": ["person looking mirror", "dramatic shadow silhouette", "spiral staircase architecture"],
+    "mirror_shadow": ["person looking mirror", "spiral staircase architecture", "dark corridor light"],
 }
+
+ELEVENLABS_VOICES = [
+    ("Brian", "nPczCjzI2devNBz1zQrb"),
+    ("Adam", "pNInz6obpgDQGcFmaJgB"),
+    ("Daniel", "onwK4e9ZLuTAKqWW03F9"),
+    ("Sarah", "EXAVITQu4vr4xnSDxMaL"),
+    ("Charlotte", "XB0fDUnXU5powFXDhCwa"),
+]
+
+EDGE_BACKUP_VOICES = [
+    "ko-KR-HyunsuMultilingualNeural",
+    "ko-KR-InJoonNeural",
+    "ko-KR-SunHiNeural",
+]
 
 
 def generate_script():
@@ -234,30 +248,35 @@ def generate_dark_ai_image(prompt_en, idx):
     if not acc_id or not token:
         return None
 
-    url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/black-forest-labs/flux-1-schnell"
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    full_prompt = f"{prompt_en}, dark moody cinematic artwork, deep shadows, subtle golden rim light, high contrast, no text, no watermark"
-    try:
-        r = requests.post(url, headers=headers, json={"prompt": full_prompt, "num_steps": 4}, timeout=45)
-        if not r.ok:
-            print(f"Cloudflare AI 이미지 응답({r.status_code}) -> 실사 영상으로 대체")
-            return None
-        ctype = r.headers.get("Content-Type", "")
-        out_img = f"ai_img_{idx}.png"
-        if "application/json" in ctype:
-            b64 = r.json().get("result", {}).get("image")
-            if not b64:
-                return None
-            with open(out_img, "wb") as f:
-                f.write(base64.b64decode(b64))
-        else:
-            with open(out_img, "wb") as f:
-                f.write(r.content)
-        print(f"다크 AI 아트워크 생성 완료 (장면 {idx+1})")
-        return out_img
-    except Exception as e:
-        print(f"AI 이미지 예외({e}) -> 실사 영상으로 대체")
-        return None
+    full_prompt = f"{prompt_en[:280]}, dark moody cinematic artwork, deep shadows, subtle golden rim light, no text"
+    models = [
+        "@cf/black-forest-labs/flux-1-schnell",
+        "@cf/bytedance/stable-diffusion-xl-lightning",
+    ]
+    for model in models:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/{model}"
+        try:
+            r = requests.post(url, headers=headers, json={"prompt": full_prompt}, timeout=45)
+            if not r.ok:
+                print(f"Cloudflare({model}) 응답({r.status_code}): {r.text[:120]}")
+                continue
+            ctype = r.headers.get("Content-Type", "")
+            out_img = f"ai_img_{idx}.png"
+            if "application/json" in ctype:
+                b64 = r.json().get("result", {}).get("image")
+                if not b64:
+                    continue
+                with open(out_img, "wb") as f:
+                    f.write(base64.b64decode(b64))
+            else:
+                with open(out_img, "wb") as f:
+                    f.write(r.content)
+            print(f"다크 AI 아트워크 생성 완료 (장면 {idx+1}): {model}")
+            return out_img
+        except Exception as e:
+            print(f"AI 이미지 예외({e})")
+    return None
 
 
 def load_used_clip_ids(path="used_clips.txt"):
@@ -323,9 +342,9 @@ def fetch_single_mood_video(mkey, idx, recent_ids, recent_set, used_urls):
             else:
                 fresh_land.append(item)
 
-    pool = fresh_vert + fresh_land + old_pool
     random.shuffle(fresh_vert)
     random.shuffle(fresh_land)
+    random.shuffle(old_pool)
     pool = fresh_vert + fresh_land + old_pool
 
     while pool:
@@ -369,7 +388,6 @@ def prepare_hybrid_visuals(segments):
     visuals = []
 
     for idx, seg in enumerate(segments):
-        # 짝수 장면(0, 2, 4)은 AI 다크 아트워크, 홀수 장면(1, 3, 5)은 실사 동영상
         if idx % 2 == 0:
             ai_img = generate_dark_ai_image(seg["image_prompt"], idx)
             if ai_img:
@@ -396,12 +414,11 @@ def get_duration(path):
     return float(out)
 
 
-def tts_elevenlabs(speech, out_mp3):
+def tts_elevenlabs(speech, out_mp3, voice_id):
     api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
     if not api_key:
         return False
 
-    preferred_voice = os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or "nPczCjzI2devNBz1zQrb"
     headers = {
         "xi-api-key": api_key,
         "Content-Type": "application/json",
@@ -418,7 +435,7 @@ def tts_elevenlabs(speech, out_mp3):
         },
     }
 
-    for vid in [preferred_voice, "pNInz6obpgDQGcFmaJgB"]:
+    for vid in [voice_id, "nPczCjzI2devNBz1zQrb"]:
         try:
             r = requests.post(
                 f"https://api.elevenlabs.io/v1/text-to-speech/{vid}",
@@ -454,18 +471,18 @@ def tts_elevenlabs(speech, out_mp3):
     return False
 
 
-async def generate_human_voice(narration, idx, is_last=False):
+async def generate_human_voice(narration, idx, el_voice_name, el_voice_id, backup_voice, is_last=False):
     raw_mp3 = f"voice_raw_{idx}.mp3"
     clean_wav = f"voice_{idx}.wav"
     speech = narration.replace("*", "").strip()
 
-    used_el = tts_elevenlabs(speech, raw_mp3)
+    used_el = tts_elevenlabs(speech, raw_mp3, el_voice_id)
     if used_el:
-        print(f"음성 {idx+1}: ElevenLabs 사람 성우 적용")
+        print(f"음성 {idx+1}: ElevenLabs ({el_voice_name}) 적용")
     else:
-        print(f"음성 {idx+1}: 백업 원음 성우 적용 (pitch 변조 없음)")
+        print(f"음성 {idx+1}: 백업 원음 성우 ({backup_voice}) 적용")
         try:
-            await edge_tts.Communicate(speech, voice="ko-KR-HyunsuMultilingualNeural", rate="+8%").save(raw_mp3)
+            await edge_tts.Communicate(speech, voice=backup_voice, rate="+8%").save(raw_mp3)
         except Exception:
             await edge_tts.Communicate(speech, voice="ko-KR-InJoonNeural", rate="+8%").save(raw_mp3)
 
@@ -767,6 +784,10 @@ if __name__ == "__main__":
     font_name = load_clean_font()
     bgm_path = prepare_ambient_bgm()
 
+    el_voice_name, el_voice_id = random.choice(ELEVENLABS_VOICES)
+    backup_voice = random.choice(EDGE_BACKUP_VOICES)
+    print(f"선택된 이번 영상 성우: {el_voice_name} (백업: {backup_voice})")
+
     print("1. 60개 아카이브 대본 생성 중...")
     plan = generate_script()
     print("제목:", plan["title"])
@@ -777,7 +798,9 @@ if __name__ == "__main__":
     total_segs = len(plan["segments"])
     for idx, seg in enumerate(plan["segments"]):
         is_last = (idx == total_segs - 1)
-        vp, dur = asyncio.run(generate_human_voice(seg["narration"], idx, is_last=is_last))
+        vp, dur = asyncio.run(
+            generate_human_voice(seg["narration"], idx, el_voice_name, el_voice_id, backup_voice, is_last=is_last)
+        )
         vtype, vpath = visuals[idx]
         sv = render_visual_clip(vtype, vpath, dur, FADE_SEC, idx, is_last=is_last)
         scene_videos.append(sv)
