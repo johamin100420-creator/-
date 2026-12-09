@@ -516,6 +516,8 @@ def render_visual_clip(vtype, path, dur, fade_overlap, idx, is_last=False):
             "crop=1080:1920,"
             f"zoompan=z='min(zoom+0.0008,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,"
             "eq=contrast=1.08:saturation=0.92:brightness=-0.03,"
+            "drawbox=x=0:y=0:w=1080:h=380:color=black@0.48:t=fill,"
+            "drawbox=x=0:y=380:w=1080:h=120:color=black@0.22:t=fill,"
             "vignette=PI/7,setsar=1,settb=1/30000"
         )
         subprocess.run([
@@ -532,6 +534,8 @@ def render_visual_clip(vtype, path, dur, fade_overlap, idx, is_last=False):
         "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
         "crop=1080:1920,setsar=1,fps=30,"
         "eq=contrast=1.08:saturation=0.92:brightness=-0.03,"
+        "drawbox=x=0:y=0:w=1080:h=380:color=black@0.48:t=fill,"
+        "drawbox=x=0:y=380:w=1080:h=120:color=black@0.22:t=fill,"
         "vignette=PI/7,settb=1/30000"
     )
     if src_dur > render_len + 1.5:
