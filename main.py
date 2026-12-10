@@ -183,11 +183,11 @@ def generate_script():
     """
 
     attempts = [
-        ("interactions", "gemini-3.8-flash", 5),
-        ("models", "gemini-2.5-flash", 5),
-        ("models", "gemini-2.5-flash-lite", 8),
-        ("interactions", "gemini-4-hydrogen", 10),
-        ("models", "gemini-2.5-flash", 10),
+        ("models", "gemini-3.5-flash-lite", 5),
+        ("interactions", "gemini-3.8-flash", 8),
+        ("interactions", "gemini-3.5-flash-lite", 8),
+        ("interactions", "gemini-4-hydrogen", 12),
+        ("models", "gemini-3.5-flash-lite", 15),
     ]
     last_err = None
     for api_mode, model_name, wait_sec in attempts:
