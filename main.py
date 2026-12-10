@@ -1,4 +1,4 @@
-import asyncio, base64, json, math, os, random, shutil, struct, subprocess, sys, time, wave
+import asyncio, glob, json, math, os, random, shutil, struct, subprocess, sys, time, wave, zlib
 import requests, edge_tts
 from google import genai
 from pydantic import BaseModel
@@ -31,7 +31,6 @@ class Segment(BaseModel):
     narration: str
     highlight_word: str
     visual_mood: str
-    image_prompt: str
 
 
 class MinimalArchivePlan(BaseModel):
@@ -43,72 +42,27 @@ class MinimalArchivePlan(BaseModel):
 
 
 ARCHIVE_TOPICS = [
-    # 1. 무의식과 잠재의식
-    "무의식이 당신의 인생을 바꾸기 시작할 때 나타나는 7가지 신호",
-    "잠재의식이 완전히 바뀐 사람들의 공통점 5가지",
-    "뇌가 새로운 현실을 받아들이기 시작했다는 6가지 증거",
-    "당신의 무의식이 보내는 가장 강력한 경고 5가지",
-    "잠들기 전 반복하면 사고방식이 달라지는 7가지 습관",
-    "무의식이 당신의 행동을 통제하는 5가지 방식",
-    "스스로도 모르게 인생을 망치는 무의식적 습관 7가지",
-    "자기 자신에 대한 믿음이 바뀌기 시작할 때 나타나는 현상 5가지",
-    "무의식에 깊이 각인된 생각이 행동을 바꾸는 과정",
-    "당신의 뇌가 새로운 정체성을 만들어가는 5단계",
-    # 2. 인생의 전환점과 변화
-    "인생이 크게 바뀌기 직전 나타나는 7가지 신호",
-    "성장하기 시작한 사람이 갑자기 혼자가 되는 이유 5가지",
-    "인생의 전환점에서 인간관계가 달라지는 이유",
-    "예전의 자신이 갑자기 싫어지기 시작하는 이유 5가지",
-    "인생이 바뀌는 사람들에게 공통적으로 나타나는 심리 변화 7가지",
-    "더 이상 과거의 자신으로 돌아갈 수 없게 되는 순간",
-    "인생이 바뀌기 직전 모든 것이 지루해지는 이유",
-    "진짜 성장이 시작된 사람에게 나타나는 6가지 변화",
-    "어느 순간 사람들의 시선이 신경 쓰이지 않게 되는 이유",
-    "자신이 완전히 달라졌다는 것을 깨닫는 순간 5가지",
-    # 3. 인간 심리와 뇌과학
-    "뇌가 당신을 속이는 가장 흔한 방법 7가지",
-    "인간이 자신의 가능성을 스스로 제한하는 이유",
-    "뇌가 위험보다 익숙함을 선택하는 이유 5가지",
-    "생각이 많아질수록 행동이 어려워지는 이유",
-    "인간의 집중력이 극적으로 달라지는 순간",
-    "뇌가 특정 생각을 반복해서 떠올리는 이유 5가지",
-    "자신감이 높은 사람들의 무의식적 행동 7가지",
-    "인간의 뇌가 실패를 두려워하도록 설계된 이유",
-    "혼자 있는 시간이 사람의 사고방식에 미치는 영향",
-    "뇌가 새로운 습관을 받아들이는 과정 5단계",
-    # 4. 성공과 부자의 사고방식
-    "부자가 되기 시작한 사람들이 버리는 7가지 생각",
-    "성공하는 사람들의 무의식에는 무엇이 있을까?",
-    "평범한 사람과 성공하는 사람의 결정적인 사고방식 차이",
-    "성공에 미친 사람들이 공통적으로 가진 5가지 특징",
-    "목표를 이룬 사람들이 절대 하지 않는 행동 7가지",
-    "돈을 벌기 시작하면 인간관계가 달라지는 이유",
-    "성공하는 사람들은 왜 혼자 있는 시간을 중요하게 생각할까?",
-    "자기 자신을 완전히 통제하는 사람들의 특징 6가지",
-    "미래를 바꾸는 사람들의 아침 사고방식",
-    "성공에 대한 집착이 강한 사람들의 심리 5가지",
-    # 5. 운명, 현실, 인생의 신호
-    "인생에서 새로운 기회가 찾아오기 전 나타나는 7가지 변화",
-    "운이 좋은 사람들의 공통적인 심리 습관",
-    "인생에서 어떤 일이 반복되는 데에는 이유가 있을까?",
-    "우연처럼 보이지만 당신의 선택을 바꾸는 사건들",
-    "주변 환경이 바뀌면 인생이 달라지는 심리학적 이유",
-    "인생에서 모든 것이 무너진 것처럼 느껴지는 시기의 의미",
-    "새로운 시작을 앞둔 사람들이 겪는 심리적 변화",
-    "당신이 원하는 미래에 가까워지고 있다는 5가지 행동적 증거",
-    "인간이 자신의 가능성을 깨닫는 결정적인 순간",
-    "과거의 자신과 완전히 결별하게 되는 순간",
-    # 6. 고요함, 정신력, 내면의 중심
-    "내면이 단단해진 사람들에게 나타나는 7가지 특징",
-    "감정에 휘둘리지 않는 사람들의 사고방식",
-    "생각이 멈추고 내면이 고요해지는 순간",
-    "타인의 인정이 필요 없어지는 사람들의 심리",
-    "정신적으로 강해진 사람에게 나타나는 6가지 변화",
-    "아무것도 증명하려 하지 않는 사람들의 공통점",
-    "혼자 있어도 불안하지 않은 사람들의 특징",
-    "자신의 감정을 객관적으로 바라보는 사람들의 습관",
-    "내면의 중심을 잃지 않는 사람들의 5가지 원칙",
-    "외부 환경에 흔들리지 않는 정신을 만드는 방법",
+    # 1. 인간의 의식과 존재
+    "우리는 정말 자유의지를 가지고 있을까?",
+    "내가 나라는 사실은 어떻게 증명할까?",
+    "의식은 뇌가 만들어낸 환상일까?",
+    "죽음 이후에도 의식은 존재할까?",
+    "아무 생각도 하지 않는 상태는 가능할까?",
+    "내가 보는 세상은 실제 세상과 같을까?",
+    # 2. 우주와 현실
+    "우주 밖에는 무엇이 존재할까?",
+    "우주에는 끝이 있을까?",
+    "우주는 왜 무(無)가 아니라 존재할까?",
+    "시간은 실제로 존재하는 것일까?",
+    "우리가 사는 세계가 시뮬레이션이라면?",
+    "우주에서 인간은 얼마나 작은 존재일까?",
+    "평행우주에는 또 다른 내가 있을까?",
+    "우주의 시작 이전에는 무엇이 있었을까?",
+    "외계 생명체는 이미 우리를 관찰하고 있을까?",
+    "우주는 언젠가 완전히 사라질까?",
+    # 3. 인간의 심리와 본질
+    "인간은 왜 혼자 있는 것을 두려워할까?",
+    "사람은 왜 타인의 시선을 의식할까?",
 ]
 
 SAFE_VISUAL_MOODS = {
@@ -153,33 +107,30 @@ def generate_script():
     mood_keys = ", ".join(SAFE_VISUAL_MOODS.keys())
 
     prompt = f"""
-    너는 '무의식, 뇌과학, 인생의 전환점, 운의 원리'를 깊이 있고 차분하게 전하는 대한민국 최고 퀄리티 쇼츠 내레이터야.
+    너는 '인간의 의식, 우주와 현실의 비밀, 철학적 미스터리'를 깊고 소름 돋는 다큐멘터리 스타일로 들려주는 대한민국 최고 퀄리티 쇼츠 내레이터야.
     오늘의 주제: "{topic}"
 
-    [말투 & 45초 황금 리듬 규칙 — 매우 중요!]
-    - 주제에 '5가지/6가지/7가지'라고 적혀 있어도, 쇼츠(45초)에서는 핵심 4가지만 압축해서 깊이 있게 다뤄줘.
-    - 첫 2초(segment 0)에서 뜸 들이지 말고 15~22자 이내로 핵심 훅을 바로 던지고 즉시 본론으로 들어가야 해.
-    - 1~4번 항목(segment 1~4)은 반드시 [핵심 내용 1문장 + 왜 그런지/인생 통찰 1문장]으로 구성해서 공백 포함 45~58자로 묵직하게 써줘.
-    - AI 성우가 사람처럼 읽도록 매 문장 끝을 "~습니다"로 도배하지 말고 "~하죠.", "~거든요.", "~입니다.", "~일지도 모릅니다."를 자연스럽게 섞어줘.
-    - 전체 영상 길이가 약 42~48초(절대 55초 초과 금지)가 되도록 리듬을 맞춰줘.
+    [스토리텔링 & 45초 황금 리듬 규칙 — 매우 중요!]
+    - 억지로 "첫 번째, 두 번째, 세 번째..." 식으로 번호를 매기지 마! 한 편의 짧은 우주/철학 다큐멘터리처럼 자연스럽게 이야기가 이어져야 해.
+    - 첫 2초(segment 0)에서 시청자의 상식을 흔드는 강렬한 질문이나 훅을 던져야 해.
+    - 본문(segment 1~4)은 [우리가 당연하게 믿던 착각 → 과학/철학이 말하는 충격적 사실이나 가설 → 관점이 뒤집히는 소름 돋는 반전] 순서로 몰입감 있게 풀어줘.
+    - AI 성우가 사람처럼 읽도록 매 문장 끝을 "~습니다"로 도배하지 말고 "~일까요.", "~거든요.", "~하죠.", "~일지도 모릅니다."를 자연스럽게 섞어줘.
+    - 전체 영상 길이가 약 40~46초(절대 55초 초과 금지)가 되도록 리듬을 맞춰줘.
 
     [필수 구조: 정확히 6개 segment]
-    - segment 0 (초반 2.5초 훅): 공백 포함 15~22자
-    - segment 1 (첫 번째): "첫 번째, ..." 로 시작하는 공백 포함 45~58자 (2문장)
-    - segment 2 (두 번째): "두 번째, ..." 로 시작하는 공백 포함 45~58자 (2문장)
-    - segment 3 (세 번째): "세 번째, ..." 로 시작하는 공백 포함 45~58자 (2문장)
-    - segment 4 (네 번째): "네 번째, ..." 로 시작하는 공백 포함 45~58자 (2문장)
-    - segment 5 (마무리 & 저장 유도): 공백 포함 18~26자 여운 한 줄 (예: "지금 이 변화가 시작됐다면, 영상을 저장해 두고 지켜보세요.")
-
-    [화면 구성 규칙]
-    - visual_mood: 반드시 [{mood_keys}] 중에서 고르되, 6개 segment가 전부 서로 다른 값을 가지도록 배치해줘.
-    - image_prompt: 각 segment 내용과 어울리는 어둡고 몽환적인 다크 시네마틱 아트워크 영어 프롬프트 (예: "dark surreal minimalist art of glowing golden neural pathways inside a human silhouette, deep shadows, cinematic moody lighting, vertical 9:16, no text").
+    - segment 0 (초반 2.5초 훅): 공백 포함 15~24자 (호기심을 자극하는 짧은 한 문장)
+    - segment 1 (전개 1 - 흔한 생각/현상): 공백 포함 40~54자 (2문장)
+    - segment 2 (전개 2 - 과학/철학적 가설): 공백 포함 42~56자 (2문장)
+    - segment 3 (전개 3 - 소름 돋는 관점 전환): 공백 포함 42~56자 (2문장)
+    - segment 4 (전개 4 - 깊은 통찰/의미): 공백 포함 40~54자 (2문장)
+    - segment 5 (마무리 여운): 공백 포함 18~28자 한 줄 (영상이 끝나고도 곱씹게 되는 여운 있는 질문이나 문장)
 
     [추가 필드]
-    - top_title_1, top_title_2: 상단 2줄 제목. 각 공백 포함 6~10자 이내.
+    - visual_mood: [{mood_keys}] 중에서 6개 segment가 서로 겹치지 않게 골라줘.
+    - top_title_1, top_title_2: 상단 2줄 제목. 각 공백 포함 6~10자 이내. (스크롤 멈출 만큼 궁금하게!)
     - highlight_word: 각 segment의 narration 안에 실제로 똑같이 들어있는 핵심 단어 1개 (2~6자).
     - title: 유튜브 제목 (#Shorts 포함 45자 이내).
-    - description: 차분한 요약 + 해시태그 (#쇼츠 #무의식 #심리학 #뇌과학 #인생조언 #Shorts).
+    - description: 차분한 요약 + 해시태그 (#쇼츠 #우주 #철학 #의식 #뇌과학 #미스터리 #Shorts).
     """
 
     attempts = [
@@ -244,6 +195,30 @@ def load_clean_font():
     return "Noto Sans CJK KR"
 
 
+def create_top_gradient_png(path="top_grad.png", width=1080, height=560):
+    def png_chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    rows = []
+    solid_h = 220
+    fade_h = height - solid_h
+    for y in range(height):
+        if y < solid_h:
+            alpha = 165
+        else:
+            t = (y - solid_h) / fade_h
+            alpha = int(round(165 * 0.5 * (1.0 + math.cos(math.pi * t))))
+        rows.append(b"\x00" + (b"\x00\x00\x00" + bytes([alpha])) * width)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(png_chunk(b"IHDR", ihdr))
+        f.write(png_chunk(b"IDAT", zlib.compress(b"".join(rows), level=6)))
+        f.write(png_chunk(b"IEND", b""))
+    return path
+
+
 def safe_get(url, params=None, headers=None, timeout=30, stream=False):
     for _ in range(2):
         r = requests.get(url, params=params, headers=headers, timeout=timeout, stream=stream)
@@ -254,168 +229,86 @@ def safe_get(url, params=None, headers=None, timeout=30, stream=False):
     return r
 
 
-def generate_dark_ai_image(prompt_en, idx):
-    acc_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    if not acc_id or not token:
-        return None
-
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    full_prompt = f"{prompt_en[:280]}, dark moody cinematic artwork, deep shadows, subtle golden rim light, no text"
-    models = [
-        "@cf/black-forest-labs/flux-1-schnell",
-        "@cf/bytedance/stable-diffusion-xl-lightning",
-    ]
-    for model in models:
-        url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/{model}"
-        try:
-            r = requests.post(url, headers=headers, json={"prompt": full_prompt}, timeout=45)
-            if not r.ok:
-                print(f"Cloudflare({model}) 응답({r.status_code}): {r.text[:120]}")
-                continue
-            ctype = r.headers.get("Content-Type", "")
-            out_img = f"ai_img_{idx}.png"
-            if "application/json" in ctype:
-                b64 = r.json().get("result", {}).get("image")
-                if not b64:
-                    continue
-                with open(out_img, "wb") as f:
-                    f.write(base64.b64decode(b64))
-            else:
-                with open(out_img, "wb") as f:
-                    f.write(r.content)
-            print(f"다크 AI 아트워크 생성 완료 (장면 {idx+1}): {model}")
-            return out_img
-        except Exception as e:
-            print(f"AI 이미지 예외({e})")
-    return None
+def find_local_clips():
+    exts = (".mp4", ".mov", ".mkv", ".webm")
+    found = []
+    if os.path.isdir("clips"):
+        for name in sorted(os.listdir("clips")):
+            if name.lower().endswith(exts):
+                found.append(os.path.join("clips", name))
+    for p in sorted(glob.glob("clip*.*") + glob.glob("bg_*.*")):
+        if p.lower().endswith(exts) and p not in found:
+            found.append(p)
+    return found
 
 
-def load_used_clip_ids(path="used_clips.txt"):
-    if not os.path.exists(path):
-        return []
-    with open(path, "r", encoding="utf-8") as f:
-        return [x.strip() for x in f if x.strip()]
-
-
-def save_used_clip_ids(ids_list, path="used_clips.txt"):
-    trimmed = ids_list[-120:]
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(trimmed))
-
-
-def fetch_single_mood_video(mkey, idx, recent_ids, recent_set, used_urls):
+def fetch_backup_videos(segments):
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
-        raise RuntimeError("keys.txt 파일에 PIXABAY_API_KEY를 넣어주세요.")
+        raise RuntimeError("clips 폴더에 영상을 넣거나 PIXABAY_API_KEY를 설정해 주세요.")
     headers = {"User-Agent": "Mozilla/5.0"}
+    all_keys = list(SAFE_VISUAL_MOODS.keys())
+    used_urls = set()
+    chosen_files = []
 
-    queries = list(SAFE_VISUAL_MOODS.get(mkey, SAFE_VISUAL_MOODS["night_city"]))
-    random.shuffle(queries)
-    fresh_vert, fresh_land, old_pool = [], [], []
-
-    for q in queries:
-        order = random.choice(["popular", "latest"])
-        page = random.choice([1, 2])
-        time.sleep(0.6)
-        r = safe_get(
-            "https://pixabay.com/api/videos/",
-            params={
-                "key": api_key,
-                "q": q,
-                "video_type": "film",
-                "order": order,
-                "page": page,
-                "per_page": 20,
-                "safesearch": "true",
-            },
-            headers=headers,
-        )
-        hits = r.json().get("hits", []) if r.ok else []
-        if not hits and page > 1:
+    for idx, seg in enumerate(segments):
+        mkey = seg["visual_mood"] if seg["visual_mood"] in SAFE_VISUAL_MOODS else random.choice(all_keys)
+        queries = list(SAFE_VISUAL_MOODS[mkey])
+        random.shuffle(queries)
+        pool = []
+        for q in queries:
             time.sleep(0.5)
             r = safe_get(
                 "https://pixabay.com/api/videos/",
-                params={"key": api_key, "q": q, "video_type": "film", "order": "popular", "page": 1, "per_page": 20, "safesearch": "true"},
+                params={"key": api_key, "q": q, "video_type": "film", "order": random.choice(["popular", "latest"]), "page": random.choice([1, 2]), "per_page": 20, "safesearch": "true"},
                 headers=headers,
             )
-            hits = r.json().get("hits", []) if r.ok else []
-
-        for h in hits:
-            vid_id = str(h.get("id", ""))
-            v = h.get("videos", {}).get("large") or h.get("videos", {}).get("medium")
-            if not v or not v.get("url") or v["url"] in used_urls:
-                continue
-            item = (vid_id, v["url"])
-            if vid_id in recent_set:
-                old_pool.append(item)
-            elif v.get("height", 0) >= v.get("width", 1):
-                fresh_vert.append(item)
+            for h in (r.json().get("hits", []) if r.ok else []):
+                v = h.get("videos", {}).get("large") or h.get("videos", {}).get("medium")
+                if v and v.get("url") and v["url"] not in used_urls:
+                    pool.append(v["url"])
+        random.shuffle(pool)
+        downloaded = None
+        while pool:
+            url = pool.pop(0)
+            try:
+                fname = f"raw_clip_{idx}.mp4"
+                with safe_get(url, headers=headers, timeout=60, stream=True) as vr:
+                    vr.raise_for_status()
+                    with open(fname, "wb") as f:
+                        for ch in vr.iter_content(8192):
+                            f.write(ch)
+                used_urls.add(url)
+                downloaded = fname
+                break
+            except Exception:
+                pass
+        if not downloaded:
+            if chosen_files:
+                downloaded = chosen_files[-1]
             else:
-                fresh_land.append(item)
-
-    random.shuffle(fresh_vert)
-    random.shuffle(fresh_land)
-    random.shuffle(old_pool)
-    pool = fresh_vert + fresh_land + old_pool
-
-    while pool:
-        vid_id, url = pool.pop(0)
-        if url in used_urls:
-            continue
-        try:
-            time.sleep(0.5)
-            fname = f"raw_clip_{idx}.mp4"
-            with safe_get(url, headers=headers, timeout=60, stream=True) as vr:
-                vr.raise_for_status()
-                with open(fname, "wb") as f:
-                    for ch in vr.iter_content(8192):
-                        f.write(ch)
-            used_urls.add(url)
-            if vid_id:
-                recent_ids.append(vid_id)
-                recent_set.add(vid_id)
-            print(f"실사 시네마틱 영상 확보 (장면 {idx+1}): {mkey} [ID:{vid_id}]")
-            return fname
-        except Exception as e:
-            print(f"영상 재시도({e})")
-    return None
+                raise RuntimeError("Pixabay 백업 영상을 가져오지 못했습니다. clips 폴더에 영상을 직접 넣어주세요.")
+        chosen_files.append(downloaded)
+    return chosen_files
 
 
-def prepare_hybrid_visuals(segments):
-    all_keys = list(SAFE_VISUAL_MOODS.keys())
-    used_moods = set()
-    final_moods = []
-    for seg in segments:
-        mkey = seg["visual_mood"] if seg["visual_mood"] in SAFE_VISUAL_MOODS else random.choice(all_keys)
-        if mkey in used_moods:
-            avail = [k for k in all_keys if k not in used_moods]
-            mkey = random.choice(avail) if avail else mkey
-        used_moods.add(mkey)
-        final_moods.append(mkey)
+def prepare_curated_visuals(segments):
+    local_clips = find_local_clips()
+    if local_clips:
+        print(f"직접 올린 고퀄 영상 {len(local_clips)}개 발견! 랜덤 배치합니다.")
+        shuffled = list(local_clips)
+        random.shuffle(shuffled)
+        selected = []
+        for i in range(len(segments)):
+            if i % len(shuffled) == 0 and i > 0:
+                random.shuffle(shuffled)
+            selected.append(shuffled[i % len(shuffled)])
+        for i, p in enumerate(selected):
+            print(f"  장면 {i+1}: {p}")
+        return selected
 
-    recent_ids = load_used_clip_ids()
-    recent_set = set(recent_ids)
-    used_urls = set()
-    visuals = []
-
-    for idx, seg in enumerate(segments):
-        if idx % 2 == 0:
-            ai_img = generate_dark_ai_image(seg["image_prompt"], idx)
-            if ai_img:
-                visuals.append(("image", ai_img))
-                continue
-
-        vid = fetch_single_mood_video(final_moods[idx], idx, recent_ids, recent_set, used_urls)
-        if vid:
-            visuals.append(("video", vid))
-        elif visuals:
-            visuals.append(visuals[-1])
-        else:
-            raise RuntimeError("영상/이미지 소스를 가져오지 못했습니다. API 키를 확인하세요.")
-
-    save_used_clip_ids(recent_ids)
-    return visuals
+    print("⚠️ clips 폴더가 비어 있어 임시로 Pixabay 백업 영상을 사용합니다.")
+    return fetch_backup_videos(segments)
 
 
 def get_duration(path):
@@ -517,52 +410,33 @@ async def generate_human_voice(narration, idx, el_voice_name, el_voice_id, backu
     return clean_wav, snapped_dur
 
 
-def render_visual_clip(vtype, path, dur, fade_overlap, idx, is_last=False):
+def render_visual_clip(raw_mp4, grad_png, dur, fade_overlap, idx, is_last=False):
     out_mp4 = f"scene_{idx}.mp4"
     render_len = dur if is_last else round(dur + fade_overlap, 1)
+    src_dur = get_duration(raw_mp4)
 
-    if vtype == "image":
-        frames = int(round(render_len * 30))
-        vf = (
-            "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-            "crop=1080:1920,"
-            f"zoompan=z='min(zoom+0.0008,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,"
-            "eq=contrast=1.08:saturation=0.92:brightness=-0.03,"
-            "drawbox=x=0:y=0:w=1080:h=380:color=black@0.48:t=fill,"
-            "drawbox=x=0:y=380:w=1080:h=120:color=black@0.22:t=fill,"
-            "vignette=PI/7,setsar=1,settb=1/30000"
-        )
-        subprocess.run([
-            "ffmpeg", "-y", "-i", path,
-            "-t", f"{render_len:.1f}", "-vf", vf, "-an",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
-            out_mp4,
-        ], check=True)
-        return out_mp4
-
-    src_dur = get_duration(path)
-    vf = (
-        "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+    fc = (
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
         "crop=1080:1920,setsar=1,fps=30,"
         "eq=contrast=1.08:saturation=0.92:brightness=-0.03,"
-        "drawbox=x=0:y=0:w=1080:h=380:color=black@0.48:t=fill,"
-        "drawbox=x=0:y=380:w=1080:h=120:color=black@0.22:t=fill,"
-        "vignette=PI/7,settb=1/30000"
+        "vignette=PI/7[base];"
+        "[base][1:v]overlay=0:0:eof_action=repeat,format=yuv420p,setsar=1,settb=1/30000[vout]"
     )
-    if src_dur > render_len + 1.5:
-        ss = round((idx * 2.3) % max(0.3, src_dur - render_len - 0.5), 2)
+
+    if src_dur > render_len + 1.0:
+        max_ss = max(0.1, src_dur - render_len - 0.3)
+        ss = round(random.uniform(0.0, max_ss), 2)
         cmd = [
-            "ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", path,
-            "-t", f"{render_len:.1f}", "-vf", vf, "-an",
+            "ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", raw_mp4, "-i", grad_png,
+            "-t", f"{render_len:.1f}", "-filter_complex", fc, "-map", "[vout]", "-an",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
             out_mp4,
         ]
     else:
         cmd = [
-            "ffmpeg", "-y", "-stream_loop", "-1", "-i", path,
-            "-t", f"{render_len:.1f}", "-vf", vf, "-an",
+            "ffmpeg", "-y", "-stream_loop", "-1", "-i", raw_mp4, "-i", grad_png,
+            "-t", f"{render_len:.1f}", "-filter_complex", fc, "-map", "[vout]", "-an",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
             out_mp4,
@@ -572,28 +446,26 @@ def render_visual_clip(vtype, path, dur, fade_overlap, idx, is_last=False):
 
 
 def prepare_ambient_bgm():
-    if os.path.exists("bgm.mp3"):
-        subprocess.run(["ffmpeg", "-y", "-i", "bgm.mp3", "-ar", "44100", "-ac", "2", "bgm.wav"], check=True)
-        return "bgm.wav"
+    audio_exts = (".mp3", ".wav", ".m4a", ".aac", ".ogg")
+    ignore = {"bgm_raw.mp3", "bgm_pad.wav", "bgm_final.wav", "voice_full.wav"}
+    user_bgms = []
 
-    bgm_urls = [
-        "https://assets.mixkit.co/music/132/132.mp3",
-        "https://assets.mixkit.co/music/239/239.mp3",
-        "https://assets.mixkit.co/music/736/736.mp3",
-        "https://files.freemusicarchive.org/storage-freemusicarchive-org/tracks/0BJeQ5LxFZFAwUdexbeR3sVentOpAZSevoDgzTPc.mp3",
-    ]
-    for url in bgm_urls:
-        try:
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://mixkit.co/"}, timeout=25)
-            if r.ok and len(r.content) > 5000:
-                with open("bgm_raw.mp3", "wb") as f:
-                    f.write(r.content)
-                subprocess.run(["ffmpeg", "-y", "-i", "bgm_raw.mp3", "-ar", "44100", "-ac", "2", "bgm.wav"], check=True)
-                print("감성 BGM 로드 완료!")
-                return "bgm.wav"
-        except Exception:
-            pass
+    if os.path.isdir("bgm"):
+        for name in sorted(os.listdir("bgm")):
+            if name.lower().endswith(audio_exts):
+                user_bgms.append(os.path.join("bgm", name))
 
+    for p in sorted(glob.glob("bgm*.*")):
+        if p.lower().endswith(audio_exts) and os.path.basename(p) not in ignore and p not in user_bgms:
+            user_bgms.append(p)
+
+    if user_bgms:
+        chosen = random.choice(user_bgms)
+        print(f"직접 올린 무료 BGM 적용: {chosen}")
+        subprocess.run(["ffmpeg", "-y", "-i", chosen, "-ar", "44100", "-ac", "2", "bgm_final.wav"], check=True)
+        return "bgm_final.wav"
+
+    print("⚠️ bgm.mp3 파일이 없어 기본 잔잔한 패드 사운드를 사용합니다.")
     sr = 44100
     chords = [
         [220.0, 261.63, 329.63, 392.0],
@@ -615,8 +487,8 @@ def prepare_ambient_bgm():
     with wave.open("bgm_pad.wav", "wb") as wf:
         wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
         wf.writeframes(b"".join(struct.pack("<h", max(-32767, min(32767, int(s * 32767)))) for s in samples))
-    subprocess.run(["ffmpeg", "-y", "-i", "bgm_pad.wav", "-af", "lowpass=f=600", "-ar", "44100", "-ac", "2", "bgm.wav"], check=True)
-    return "bgm.wav"
+    subprocess.run(["ffmpeg", "-y", "-i", "bgm_pad.wav", "-af", "lowpass=f=600", "-ar", "44100", "-ac", "2", "bgm_final.wav"], check=True)
+    return "bgm_final.wav"
 
 
 def cs_to_ass(cs):
@@ -750,7 +622,7 @@ def build_final_minimal(scene_videos, durations, voice_files, bgm_path, fade_ove
         "-filter_complex",
         f"[0:v]subtitles=filename={ass_path}:fontsdir=.[vout];"
         "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.45[voice];"
-        "[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.18[bgm];"
+        "[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.22[bgm];"
         f"[voice][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,afade=t=out:st={fade_start:.2f}:d=1.0[aout]",
         "-map", "[vout]", "-map", "[aout]",
         "-t", f"{total_dur:.1f}",
@@ -783,7 +655,7 @@ def upload_yt(video_path, title, description):
             "snippet": {
                 "title": title[:95],
                 "description": description,
-                "tags": ["Shorts", "쇼츠", "무의식", "심리학", "뇌과학", "인생조언"],
+                "tags": ["Shorts", "쇼츠", "우주", "철학", "의식", "미스터리", "뇌과학"],
                 "categoryId": "22",
             },
             "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
@@ -796,19 +668,20 @@ def upload_yt(video_path, title, description):
 if __name__ == "__main__":
     load_keys_file("keys.txt")
     FADE_SEC = 0.4
-    print("0. 폰트 & 감성 앰비언트 BGM 준비 중...")
+    print("0. 폰트, 상단 그라데이션 & 무료 BGM 준비 중...")
     font_name = load_clean_font()
+    grad_png = create_top_gradient_png("top_grad.png")
     bgm_path = prepare_ambient_bgm()
 
     el_voice_name, el_voice_id = random.choice(ELEVENLABS_VOICES)
     backup_voice = random.choice(EDGE_BACKUP_VOICES)
     print(f"선택된 이번 영상 성우: {el_voice_name} (백업: {backup_voice})")
 
-    print("1. 60개 아카이브 대본 생성 중...")
+    print("1. 의식·우주·심리 아카이브 대본 생성 중...")
     plan = generate_script()
     print("제목:", plan["title"])
 
-    visuals = prepare_hybrid_visuals(plan["segments"])
+    raw_clips = prepare_curated_visuals(plan["segments"])
 
     scene_videos, durations, voice_files, seg_data = [], [], [], []
     total_segs = len(plan["segments"])
@@ -817,8 +690,7 @@ if __name__ == "__main__":
         vp, dur = asyncio.run(
             generate_human_voice(seg["narration"], idx, el_voice_name, el_voice_id, backup_voice, is_last=is_last)
         )
-        vtype, vpath = visuals[idx]
-        sv = render_visual_clip(vtype, vpath, dur, FADE_SEC, idx, is_last=is_last)
+        sv = render_visual_clip(raw_clips[idx], grad_png, dur, FADE_SEC, idx, is_last=is_last)
         scene_videos.append(sv)
         durations.append(dur)
         voice_files.append(vp)
