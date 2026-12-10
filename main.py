@@ -231,14 +231,19 @@ def safe_get(url, params=None, headers=None, timeout=30, stream=False):
 
 def find_local_clips():
     exts = (".mp4", ".mov", ".mkv", ".webm")
+    ignore = {"video_merged.mp4", "final_shorts.mp4"}
     found = []
-    if os.path.isdir("clips"):
-        for name in sorted(os.listdir("clips")):
-            if name.lower().endswith(exts):
-                found.append(os.path.join("clips", name))
-    for p in sorted(glob.glob("clip*.*") + glob.glob("bg_*.*")):
-        if p.lower().endswith(exts) and p not in found:
-            found.append(p)
+    for p in sorted(glob.glob("clip*") + glob.glob("bg_*")):
+        if os.path.isdir(p):
+            for root, _, files in os.walk(p):
+                for name in sorted(files):
+                    if name.lower().endswith(exts) and name not in ignore and not name.startswith(("raw_clip_", "scene_")):
+                        full = os.path.join(root, name)
+                        if full not in found:
+                            found.append(full)
+        elif os.path.isfile(p) and p.lower().endswith(exts) and os.path.basename(p) not in ignore:
+            if p not in found:
+                found.append(p)
     return found
 
 
@@ -450,14 +455,17 @@ def prepare_ambient_bgm():
     ignore = {"bgm_raw.mp3", "bgm_pad.wav", "bgm_final.wav", "voice_full.wav"}
     user_bgms = []
 
-    if os.path.isdir("bgm"):
-        for name in sorted(os.listdir("bgm")):
-            if name.lower().endswith(audio_exts):
-                user_bgms.append(os.path.join("bgm", name))
-
-    for p in sorted(glob.glob("bgm*.*")):
-        if p.lower().endswith(audio_exts) and os.path.basename(p) not in ignore and p not in user_bgms:
-            user_bgms.append(p)
+    for p in sorted(glob.glob("bgm*")):
+        if os.path.isdir(p):
+            for root, _, files in os.walk(p):
+                for name in sorted(files):
+                    if name.lower().endswith(audio_exts) and name not in ignore:
+                        full = os.path.join(root, name)
+                        if full not in user_bgms:
+                            user_bgms.append(full)
+        elif os.path.isfile(p) and p.lower().endswith(audio_exts) and os.path.basename(p) not in ignore:
+            if p not in user_bgms:
+                user_bgms.append(p)
 
     if user_bgms:
         chosen = random.choice(user_bgms)
@@ -465,7 +473,7 @@ def prepare_ambient_bgm():
         subprocess.run(["ffmpeg", "-y", "-i", chosen, "-ar", "44100", "-ac", "2", "bgm_final.wav"], check=True)
         return "bgm_final.wav"
 
-    print("⚠️ bgm.mp3 파일이 없어 기본 잔잔한 패드 사운드를 사용합니다.")
+    print("⚠️ BGM 파일이 없어 기본 잔잔한 패드 사운드를 사용합니다.")
     sr = 44100
     chords = [
         [220.0, 261.63, 329.63, 392.0],
