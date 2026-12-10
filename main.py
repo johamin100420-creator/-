@@ -182,29 +182,41 @@ def generate_script():
     - description: 차분한 요약 + 해시태그 (#쇼츠 #무의식 #심리학 #뇌과학 #인생조언 #Shorts).
     """
 
-    models_to_try = [
-        ("gemini-3.8-flash", 10),
-        ("gemini-3.8-flash", 20),
-        ("gemini-4-hydrogen", 10),
-        ("gemini-4-hydrogen", 20),
+    attempts = [
+        ("interactions", "gemini-3.8-flash", 5),
+        ("models", "gemini-2.5-flash", 5),
+        ("models", "gemini-2.5-flash-lite", 8),
+        ("interactions", "gemini-4-hydrogen", 10),
+        ("models", "gemini-2.5-flash", 10),
     ]
     last_err = None
-    for model_name, wait_sec in models_to_try:
+    for api_mode, model_name, wait_sec in attempts:
         try:
-            print(f"제미나이 대본 생성 시도: {model_name}")
-            res = client.interactions.create(
-                model=model_name,
-                input=prompt,
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": MinimalArchivePlan.model_json_schema(),
-                },
-            )
-            return json.loads(res.output_text)
+            print(f"제미나이 대본 생성 시도: {model_name} ({api_mode})")
+            if api_mode == "interactions":
+                res = client.interactions.create(
+                    model=model_name,
+                    input=prompt,
+                    response_format={
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema": MinimalArchivePlan.model_json_schema(),
+                    },
+                )
+                return json.loads(res.output_text)
+            else:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config={
+                        "response_mime_type": "application/json",
+                        "response_schema": MinimalArchivePlan.model_json_schema(),
+                    },
+                )
+                return json.loads(res.text.strip())
         except Exception as e:
             last_err = e
-            print(f"{model_name} 일시 혼잡 -> {wait_sec}초 후 재시도: {e}")
+            print(f"{model_name} 일시 혼잡/오류 -> {wait_sec}초 후 재시도: {e}")
             time.sleep(wait_sec)
     raise last_err
 
