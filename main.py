@@ -1,4 +1,4 @@
-import asyncio, glob, json, math, os, random, shutil, struct, subprocess, sys, time, wave, zlib
+import asyncio, base64, glob, json, math, os, random, shutil, struct, subprocess, sys, time, wave, zlib
 import requests, edge_tts
 from google import genai
 from pydantic import BaseModel
@@ -30,7 +30,7 @@ def load_keys_file(path="keys.txt"):
 class Segment(BaseModel):
     narration: str
     highlight_word: str
-    clip_file: str
+    image_prompt: str
 
 
 class MinimalArchivePlan(BaseModel):
@@ -41,28 +41,23 @@ class MinimalArchivePlan(BaseModel):
     segments: list[Segment]
 
 
-ARCHIVE_TOPICS = [
-    # 1. 인간의 의식과 존재
-    "우리는 정말 자유의지를 가지고 있을까?",
-    "내가 나라는 사실은 어떻게 증명할까?",
-    "의식은 뇌가 만들어낸 환상일까?",
-    "죽음 이후에도 의식은 존재할까?",
-    "아무 생각도 하지 않는 상태는 가능할까?",
-    "내가 보는 세상은 실제 세상과 같을까?",
-    # 2. 우주와 현실
-    "우주 밖에는 무엇이 존재할까?",
-    "우주에는 끝이 있을까?",
-    "우주는 왜 무(無)가 아니라 존재할까?",
-    "시간은 실제로 존재하는 것일까?",
-    "우리가 사는 세계가 시뮬레이션이라면?",
-    "우주에서 인간은 얼마나 작은 존재일까?",
-    "평행우주에는 또 다른 내가 있을까?",
-    "우주의 시작 이전에는 무엇이 있었을까?",
-    "외계 생명체는 이미 우리를 관찰하고 있을까?",
-    "우주는 언젠가 완전히 사라질까?",
-    # 3. 인간의 심리와 본질
-    "인간은 왜 혼자 있는 것을 두려워할까?",
-    "사람은 왜 타인의 시선을 의식할까?",
+DARK_MONOLOGUE_TOPICS = [
+    "아무도 너를 구하러 오지 않는다. 결국 혼자 일어서야 한다.",
+    "네가 무너져도 세상은 단 1초도 멈추지 않고 돌아간다.",
+    "인생에서 진짜 혼자가 되었을 때, 비로소 강해지기 시작한다.",
+    "힘든 시기에 결국 내 옆엔 아무도 없다는 걸 깨닫는 순간",
+    "누군가의 위로를 기다리는 순간, 너는 이미 무너지고 있다.",
+    "남들에게 내 아픔을 말해도 아무도 진짜로 이해하지 못하는 이유",
+    "착하고 만만하게만 살면 결국 제일 먼저 버려지는 차가운 현실",
+    "바닥까지 완전히 떨어져 본 사람만이 가질 수 있는 무서운 침묵",
+    "조용히 입을 다물고 혼자 버텨낸 시간만이 너를 배신하지 않는다.",
+    "결국 마지막 순간에 나를 구원할 수 있는 건 오직 나 자신뿐이다.",
+    "남들 시선 맞추느라 정작 내 인생을 버리고 있었다는 걸 깨닫는 순간",
+    "아무도 봐주지 않는 고독한 시간을 견딘 사람만 살아남는다.",
+    "네가 아무리 힘들어도 결국 세상 누구도 네 인생을 대신 살아주지 않는다.",
+    "모든 기대를 버리고 혼자 남았을 때, 비로소 아무것도 두렵지 않아진다.",
+    "진짜 독한 사람은 약한 모습을 남에게 절대 보여주지 않는다.",
+    "기댈 곳 하나 없을 때, 인간은 비로소 자기 안의 힘을 깨운다.",
 ]
 
 FIXED_EL_VOICE_NAME = "Brian"
@@ -72,23 +67,23 @@ FIXED_BACKUP_VOICE = "ko-KR-HyunsuMultilingualNeural"
 
 def pick_next_topic():
     run_num = os.environ.get("GITHUB_RUN_NUMBER", "").strip()
-    n = len(ARCHIVE_TOPICS)
+    n = len(DARK_MONOLOGUE_TOPICS)
     if run_num.isdigit():
         idx_global = int(run_num)
         cycle = idx_global // n
         pos = idx_global % n
         order = list(range(n))
-        random.Random(2026 + cycle).shuffle(order)
-        return ARCHIVE_TOPICS[order[pos]]
+        random.Random(4040 + cycle).shuffle(order)
+        return DARK_MONOLOGUE_TOPICS[order[pos]]
 
     used = []
     if os.path.exists("used_topics.txt"):
         with open("used_topics.txt", "r", encoding="utf-8") as f:
             used = [x.strip() for x in f if x.strip()]
-    avail = [t for t in ARCHIVE_TOPICS if t not in used]
+    avail = [t for t in DARK_MONOLOGUE_TOPICS if t not in used]
     if not avail:
         used = []
-        avail = list(ARCHIVE_TOPICS)
+        avail = list(DARK_MONOLOGUE_TOPICS)
     chosen = random.choice(avail)
     used.append(chosen)
     with open("used_topics.txt", "w", encoding="utf-8") as f:
@@ -96,95 +91,41 @@ def pick_next_topic():
     return chosen
 
 
-def find_local_clips():
-    exts = (".mp4", ".mov", ".mkv", ".webm")
-    ignore_files = {"video_merged.mp4", "final_shorts.mp4"}
-    found = []
-    for root, dirs, files in os.walk("."):
-        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d != "__pycache__"]
-        for name in sorted(files):
-            if name.lower().endswith(exts) and name not in ignore_files and not name.startswith(("raw_clip_", "scene_")):
-                found.append(os.path.join(root, name).replace("\\", "/"))
-    return found
-
-
-def get_clip_pools(local_clips, seg_count):
-    n = len(local_clips)
-    run_num = os.environ.get("GITHUB_RUN_NUMBER", "").strip()
-    if run_num.isdigit() and n > seg_count:
-        r = int(run_num)
-        prev_start = ((r - 1) * seg_count) % n
-        prev_set = {local_clips[(prev_start + i) % n] for i in range(seg_count)}
-        fresh = [c for c in local_clips if c not in prev_set]
-        rest = [c for c in local_clips if c in prev_set]
-        random.shuffle(fresh)
-        random.shuffle(rest)
-        return fresh, rest
-
-    used = []
-    if os.path.exists("used_clips.txt"):
-        with open("used_clips.txt", "r", encoding="utf-8") as f:
-            used = [x.strip() for x in f if x.strip()]
-    fresh = [c for c in local_clips if c not in used]
-    if len(fresh) < seg_count:
-        rest = [c for c in local_clips if c in used]
-        random.shuffle(fresh)
-        random.shuffle(rest)
-        return fresh, rest
-    random.shuffle(fresh)
-    return fresh, [c for c in local_clips if c not in fresh]
-
-
-def save_used_clips(selected):
-    if os.environ.get("GITHUB_RUN_NUMBER", "").strip().isdigit():
-        return
-    used = []
-    if os.path.exists("used_clips.txt"):
-        with open("used_clips.txt", "r", encoding="utf-8") as f:
-            used = [x.strip() for x in f if x.strip()]
-    for s in selected:
-        if s not in used:
-            used.append(s)
-    if len(used) >= len(find_local_clips()):
-        used = list(selected)
-    with open("used_clips.txt", "w", encoding="utf-8") as f:
-        f.write("\n".join(used))
-
-
-def generate_script(topic, seg_count, candidate_clips):
+def generate_script(topic):
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("keys.txt 파일에 GEMINI_API_KEY를 넣어주세요.")
     client = genai.Client(api_key=api_key)
-    clip_list_str = "\n".join(f"- {c}" for c in candidate_clips)
 
     prompt = f"""
-    너는 '인간의 의식, 우주와 현실의 비밀, 철학적 미스터리'를 깊고 소름 돋는 다큐멘터리 스타일로 들려주는 대한민국 최고 퀄리티 쇼츠 내레이터야.
+    너는 '아무도 너를 구하러 오지 않는다' 같은 차갑고 고독한 현실 독백을 영화 내레이션처럼 읊어주는 대한민국 1티어 다크 쇼츠 작가야.
     오늘의 주제: "{topic}"
 
-    [스토리텔링 & 황금 리듬 규칙 — 매우 중요!]
-    - 억지로 "첫 번째, 두 번째, 세 번째..." 식으로 번호를 매기지 마! 한 편의 짧은 우주/철학 다큐멘터리처럼 자연스럽게 이야기가 이어져야 해.
-    - 첫 2초(segment 0)에서 시청자의 상식을 흔드는 강렬한 질문이나 훅을 던져야 해.
-    - 중간 segment들은 [우리가 당연하게 믿던 착각 → 과학/철학이 말하는 충격적 사실이나 가설 → 관점이 뒤집히는 소름 돋는 반전] 순서로 몰입감 있게 풀어줘.
-    - AI 성우가 사람처럼 읽도록 매 문장 끝을 "~습니다"로 도배하지 말고 "~일까요.", "~거든요.", "~하죠.", "~일지도 모릅니다."를 자연스럽게 섞어줘.
-    - 전체 영상 길이가 약 38~46초(절대 55초 초과 금지)가 되도록 리듬을 맞춰줘.
+    [말투 & 다크 독백 규칙 — 매우 중요!]
+    - 뻔한 자기계발 강사 훈계("오늘부터 실천하세요", "성공 습관을 만드세요", "뇌과학적으로...") 절대 금지!
+    - 마치 새벽 빗소리 속에 홀로 읊조리는 영화의 한 장면처럼, 차갑지만 심장을 찌르는 냉정한 현실 독백으로 써줘.
+    - 첫 2초(segment 0)에서 듣자마자 가슴이 서늘해지거나 멈춰 서게 만드는 팩폭 한 줄을 던져줘.
+    - AI 성우가 자연스럽게 읽도록 매 문장 끝을 "~습니다"로 도배하지 말고 "~거든요.", "~하죠.", "~입니다.", "~일 뿐입니다."를 섞어줘.
+    - 전체 영상 길이가 약 40~45초(절대 55초 초과 금지)가 되도록 리듬을 맞춰줘.
 
-    [필수 구조: 정확히 {seg_count}개 segment]
-    - segment 0 (초반 2.5초 훅): 공백 포함 15~24자 (호기심을 자극하는 짧은 한 문장)
-    - 중간 segment들 (1번 ~ {max(1, seg_count - 2)}번): 각 공백 포함 40~56자 (2문장)
-    - 마지막 segment (마무리 여운): 공백 포함 18~28자 한 줄 (영상이 끝나고도 곱씹게 되는 여운 있는 질문이나 문장)
+    [필수 구조: 정확히 6개 segment]
+    - segment 0 (초반 2.5초 훅): 공백 포함 15~24자 (차가운 현실 한 줄)
+    - segment 1 (현실의 냉정함): 공백 포함 40~54자 (2문장) — 우리가 남에게 기대다 다치는 이유
+    - segment 2 (고독의 본질): 공백 포함 42~56자 (2문장) — 세상이 나에게 얼마나 무관심한지
+    - segment 3 (침묵의 각성): 공백 포함 42~56자 (2문장) — 결국 아무도 없다는 걸 받아들이는 순간
+    - segment 4 (홀로 서는 힘): 공백 포함 40~54자 (2문장) — 조용히 혼자 버텨내는 사람이 강해지는 이유
+    - segment 5 (마무리 여운): 공백 포함 18~28자 한 줄 — 묵직하게 남는 마지막 독백
 
-    [자막 맞춤 영상 선택 규칙 — 반드시 지킬 것!]
-    - 아래 목록 중에서 각 segment의 대사/분위기에 가장 잘 어울리는 영상 파일 경로를 clip_file에 정확히 하나씩 적어줘.
-    - 단, 모든 segment의 clip_file은 **절대 중복되면 안 되고 전부 서로 달라야 해!**
-    사용 가능한 영상 목록:
-    {clip_list_str}
+    [상황 맞춤 AI 배경 그림 프롬프트 규칙 — 매우 중요!]
+    - 각 segment의 대사 상황·감정선과 100% 어울리는 어두운 영화 스틸컷 느낌의 영어 image_prompt를 써줘!
+    - 절대 검정 바탕에 물건 1개만 덩그러니 두지 마! 반드시 배경 공간(비 내리는 어두운 골목, 안개 낀 밤바다 절벽, 텅 빈 새벽 지하철역, 어두운 방 창가 빗물, 가로등 아래 고독한 뒷모습 등), 빛과 그림자, 날씨, 분위기를 꽉 차게 묘사해.
+    - 예시: "wide cinematic dark film still of a solitary figure in a dark coat standing alone under a single flickering streetlight in heavy night rain, wet asphalt reflections, deep shadows, moody blue and amber lighting, full frame"
 
     [추가 필드]
-    - top_title_1, top_title_2: 상단 2줄 제목. 각 공백 포함 6~10자 이내. (스크롤 멈출 만큼 궁금하게!)
+    - top_title_1, top_title_2: 상단 2줄 제목. 각 공백 포함 6~10자 이내. (차갑고 궁금하게!)
     - highlight_word: 각 segment의 narration 안에 실제로 똑같이 들어있는 핵심 단어 1개 (2~6자).
     - title: 유튜브 제목 (#Shorts 포함 45자 이내).
-    - description: 차분한 요약 + 해시태그 (#쇼츠 #우주 #철학 #의식 #뇌과학 #미스터리 #Shorts).
+    - description: 묵직한 한 줄 요약 + 해시태그 (#쇼츠 #다크동기부여 #인생독백 #멘탈 #고독 #현실조언 #Shorts).
     """
 
     attempts = [
@@ -197,7 +138,7 @@ def generate_script(topic, seg_count, candidate_clips):
     last_err = None
     for api_mode, model_name, wait_sec in attempts:
         try:
-            print(f"제미나이 대본 생성 시도: {model_name} ({api_mode})")
+            print(f"제미나이 다크 독백 대본 생성 시도: {model_name} ({api_mode})")
             if api_mode == "interactions":
                 res = client.interactions.create(
                     model=model_name,
@@ -226,34 +167,58 @@ def generate_script(topic, seg_count, candidate_clips):
     raise last_err
 
 
-def assign_unique_clips(segments, preferred, rest):
-    pool = preferred + rest
-    valid_map = {c: c for c in pool}
-    base_map = {os.path.basename(c): c for c in pool}
-    used = set()
-    chosen = []
+def generate_dark_ai_image(prompt_en, idx):
+    acc_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    if not acc_id or not token:
+        print(f"장면 {idx+1}: Cloudflare 키 없음")
+        return None
 
-    for seg in segments:
-        cand = (seg.get("clip_file") or "").strip().replace("\\", "/")
-        picked = valid_map.get(cand) or base_map.get(os.path.basename(cand))
-        if picked and picked not in used:
-            used.add(picked)
-            chosen.append(picked)
-        else:
-            chosen.append(None)
-
-    avail = [c for c in pool if c not in used]
-    for i, item in enumerate(chosen):
-        if item is None:
-            if avail:
-                p = avail.pop(0)
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    full_prompt = (
+        f"{prompt_en[:280]}, atmospheric full frame dark cinema scene, rich detailed environment, "
+        "dramatic moody volumetric lighting, deep shadows, photorealistic film still, "
+        "no text, no watermark, no isolated object on plain black background"
+    )
+    models = [
+        "@cf/black-forest-labs/flux-1-schnell",
+        "@cf/bytedance/stable-diffusion-xl-lightning",
+    ]
+    for model in models:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/{model}"
+        try:
+            r = requests.post(url, headers=headers, json={"prompt": full_prompt}, timeout=50)
+            if not r.ok:
+                print(f"Cloudflare({model}) 응답({r.status_code}): {r.text[:120]}")
+                continue
+            ctype = r.headers.get("Content-Type", "")
+            out_img = f"ai_img_{idx}.png"
+            if "application/json" in ctype:
+                b64 = r.json().get("result", {}).get("image")
+                if not b64:
+                    continue
+                with open(out_img, "wb") as f:
+                    f.write(base64.b64decode(b64))
             else:
-                p = pool[i % len(pool)]
-            used.add(p)
-            chosen[i] = p
+                with open(out_img, "wb") as f:
+                    f.write(r.content)
+            print(f"장면 {idx+1} 상황 맞춤 다크 AI 아트 완료 ({model})")
+            return out_img
+        except Exception as e:
+            print(f"AI 이미지 예외({e})")
+    return None
 
-    save_used_clips(chosen)
-    return chosen
+
+def find_fallback_local_clips():
+    exts = (".mp4", ".mov", ".mkv", ".webm")
+    ignore_files = {"video_merged.mp4", "final_shorts.mp4"}
+    found = []
+    for root, dirs, files in os.walk("."):
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d not in ("__pycache__", "long_clips", "bgm", "bgm.mp3")]
+        for name in sorted(files):
+            if name.lower().endswith(exts) and name not in ignore_files and not name.startswith(("raw_clip_", "scene_")):
+                found.append(os.path.join(root, name).replace("\\", "/"))
+    return found
 
 
 def load_clean_font():
@@ -306,7 +271,6 @@ def create_top_gradient_png(path="top_grad.png", width=1080, height=560):
 def create_cinematic_sfx():
     sr = 44100
 
-    # 1. 묵직한 다큐 서브 베이스 임팩트 (Boom)
     boom_dur = 1.5
     boom_samples = []
     phase = 0.0
@@ -322,7 +286,6 @@ def create_cinematic_sfx():
         wf.writeframes(struct.pack(f"<{len(boom_samples)}h", *boom_samples))
     subprocess.run(["ffmpeg", "-y", "-i", "sfx_boom_raw.wav", "-af", "lowpass=f=240", "-ar", "44100", "-ac", "1", "sfx_boom.wav"], check=True)
 
-    # 2. 긴장감 올리는 저음 다큐 라이저 (Riser)
     riser_dur = 1.7
     n_r = int(sr * riser_dur)
     riser_samples = []
@@ -342,7 +305,6 @@ def create_cinematic_sfx():
         wf.writeframes(struct.pack(f"<{len(riser_samples)}h", *riser_samples))
     subprocess.run(["ffmpeg", "-y", "-i", "sfx_riser_raw.wav", "-af", "lowpass=f=420,volume=1.3", "-ar", "44100", "-ac", "1", "sfx_riser.wav"], check=True)
 
-    # 3. 부드러운 딥 우쉬 (장면 전환용)
     whoosh_dur = 0.9
     n_w = int(sr * whoosh_dur)
     state = 0.0
@@ -386,7 +348,6 @@ def build_sfx_track(durations, fade_overlap, boom_wav, riser_wav, whoosh_wav, ou
     riser_pcm = load_mono(riser_wav)
     whoosh_pcm = load_mono(whoosh_wav)
 
-    # 오프닝(0초) 묵직한 임팩트 + 후반 반전 구간 라이저 후 임팩트 + 장면 전환마다 딥 우쉬
     place(boom_pcm, 0.0, 0.72)
     twist_idx = max(1, len(durations) - 3)
     if len(durations) >= 3:
@@ -482,9 +443,9 @@ async def generate_human_voice(narration, idx, is_last=False):
     else:
         print(f"음성 {idx+1}: 백업 고정 성우 ({FIXED_BACKUP_VOICE}) 적용")
         try:
-            await edge_tts.Communicate(speech, voice=FIXED_BACKUP_VOICE, rate="+8%").save(raw_mp3)
+            await edge_tts.Communicate(speech, voice=FIXED_BACKUP_VOICE, rate="+6%").save(raw_mp3)
         except Exception:
-            await edge_tts.Communicate(speech, voice="ko-KR-InJoonNeural", rate="+8%").save(raw_mp3)
+            await edge_tts.Communicate(speech, voice="ko-KR-InJoonNeural", rate="+6%").save(raw_mp3)
 
     trimmed_wav = f"voice_trim_{idx}.wav"
     subprocess.run([
@@ -505,11 +466,33 @@ async def generate_human_voice(narration, idx, is_last=False):
     return clean_wav, snapped_dur
 
 
-def render_visual_clip(raw_mp4, grad_png, dur, fade_overlap, idx, is_last=False):
+def render_visual_clip(vtype, path, grad_png, dur, fade_overlap, idx, is_last=False):
     out_mp4 = f"scene_{idx}.mp4"
     render_len = dur if is_last else round(dur + fade_overlap, 1)
-    src_dur = get_duration(raw_mp4)
 
+    if vtype == "image":
+        frames = int(round(render_len * 30))
+        if idx % 2 == 0:
+            zp = f"zoompan=z='min(zoom+0.0009,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+        else:
+            zp = f"zoompan=z='if(lte(on,1),1.14,max(1.00,zoom-0.0009))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30"
+        fc = (
+            "[0:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop=1080:1920,{zp},"
+            "eq=contrast=1.08:saturation=0.92:brightness=-0.03,"
+            "vignette=PI/7[base];"
+            "[base][1:v]overlay=0:0:eof_action=repeat,format=yuv420p,setsar=1,settb=1/30000[vout]"
+        )
+        subprocess.run([
+            "ffmpeg", "-y", "-i", path, "-i", grad_png,
+            "-t", f"{render_len:.1f}", "-filter_complex", fc, "-map", "[vout]", "-an",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
+            out_mp4,
+        ], check=True)
+        return out_mp4
+
+    src_dur = get_duration(path)
     fc = (
         "[0:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
         "crop=1080:1920,setsar=1,fps=30,"
@@ -517,12 +500,10 @@ def render_visual_clip(raw_mp4, grad_png, dur, fade_overlap, idx, is_last=False)
         "vignette=PI/7[base];"
         "[base][1:v]overlay=0:0:eof_action=repeat,format=yuv420p,setsar=1,settb=1/30000[vout]"
     )
-
     if src_dur > render_len + 1.0:
-        max_ss = max(0.1, src_dur - render_len - 0.3)
-        ss = round(random.uniform(0.0, max_ss), 2)
+        ss = round(random.uniform(0.0, max(0.1, src_dur - render_len - 0.3)), 2)
         cmd = [
-            "ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", raw_mp4, "-i", grad_png,
+            "ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", path, "-i", grad_png,
             "-t", f"{render_len:.1f}", "-filter_complex", fc, "-map", "[vout]", "-an",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
@@ -530,7 +511,7 @@ def render_visual_clip(raw_mp4, grad_png, dur, fade_overlap, idx, is_last=False)
         ]
     else:
         cmd = [
-            "ffmpeg", "-y", "-stream_loop", "-1", "-i", raw_mp4, "-i", grad_png,
+            "ffmpeg", "-y", "-stream_loop", "-1", "-i", path, "-i", grad_png,
             "-t", f"{render_len:.1f}", "-filter_complex", fc, "-map", "[vout]", "-an",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
@@ -755,7 +736,7 @@ def upload_yt(video_path, title, description):
             "snippet": {
                 "title": title[:95],
                 "description": description,
-                "tags": ["Shorts", "쇼츠", "우주", "철학", "의식", "미스터리", "뇌과학"],
+                "tags": ["Shorts", "쇼츠", "다크동기부여", "인생독백", "멘탈", "고독", "현실조언"],
                 "categoryId": "22",
             },
             "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
@@ -768,16 +749,7 @@ def upload_yt(video_path, title, description):
 if __name__ == "__main__":
     load_keys_file("keys.txt")
     FADE_SEC = 0.4
-
-    local_clips = find_local_clips()
-    if not local_clips:
-        raise RuntimeError("깃허브에 직접 올린 영상(.mp4 등)이 없습니다! clips 폴더에 영상을 올려주세요.")
-
-    seg_count = max(1, min(6, len(local_clips)))
-    preferred_clips, rest_clips = get_clip_pools(local_clips, seg_count)
-    candidate_clips = preferred_clips if len(preferred_clips) >= seg_count else (preferred_clips + rest_clips)
-
-    print(f"0. 폰트, 그라데이션, BGM & 효과음 준비 중... (보유 영상 {len(local_clips)}개)")
+    print("0. 폰트, 그라데이션, BGM & 효과음 준비 중...")
     font_name = load_clean_font()
     grad_png = create_top_gradient_png("top_grad.png")
     bgm_path = prepare_ambient_bgm()
@@ -785,20 +757,24 @@ if __name__ == "__main__":
     print(f"고정 성우: {FIXED_EL_VOICE_NAME} (백업: {FIXED_BACKUP_VOICE})")
 
     topic = pick_next_topic()
-    print(f"1. 이번 주제: {topic}")
-    plan = generate_script(topic, seg_count, candidate_clips)
+    print(f"1. 이번 다크 독백 주제: {topic}")
+    plan = generate_script(topic)
     print("제목:", plan["title"])
 
-    raw_clips = assign_unique_clips(plan["segments"], preferred_clips, rest_clips)
-    for i, c in enumerate(raw_clips):
-        print(f"  장면 {i+1} 영상 매칭: {c}")
-
+    fallback_clips = find_fallback_local_clips()
     scene_videos, durations, voice_files, seg_data = [], [], [], []
     total_segs = len(plan["segments"])
     for idx, seg in enumerate(plan["segments"]):
         is_last = (idx == total_segs - 1)
         vp, dur = asyncio.run(generate_human_voice(seg["narration"], idx, is_last=is_last))
-        sv = render_visual_clip(raw_clips[idx], grad_png, dur, FADE_SEC, idx, is_last=is_last)
+        ai_img = generate_dark_ai_image(seg["image_prompt"], idx)
+        if ai_img:
+            sv = render_visual_clip("image", ai_img, grad_png, dur, FADE_SEC, idx, is_last=is_last)
+        elif fallback_clips:
+            clip_p = fallback_clips[idx % len(fallback_clips)]
+            sv = render_visual_clip("video", clip_p, grad_png, dur, FADE_SEC, idx, is_last=is_last)
+        else:
+            raise RuntimeError("Cloudflare AI 이미지 생성 실패 및 백업 영상 없음")
         scene_videos.append(sv)
         durations.append(dur)
         voice_files.append(vp)
